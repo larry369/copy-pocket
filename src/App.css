@@ -1336,6 +1336,70 @@ input:focus-visible {
   }
 }
 
+/* 指令區塊：⋮ 更多選單（編輯 / 刪除） */
+.cmd-more {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+}
+
+.cmd-more-btn {
+  font-size: calc(12px * var(--font-scale));
+  line-height: 1;
+}
+
+.cmd-more-menu {
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + 4px);
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 132px;
+  padding: 4px;
+  border: 1px solid #4a4a4a;
+  border-radius: 8px;
+  background: var(--panel-raised);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
+}
+
+.cmd-more-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font-size: calc(12px * var(--font-scale));
+  text-align: left;
+  cursor: pointer;
+}
+
+.cmd-more-item:hover:not(:disabled) {
+  border-color: var(--border);
+  background: var(--panel-input);
+}
+
+.cmd-more-item svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
+.cmd-more-item--danger {
+  color: var(--danger);
+}
+
+.cmd-more-item--danger:hover:not(:disabled) {
+  border-color: rgba(251, 113, 133, 0.35);
+  background: rgba(251, 113, 133, 0.12);
+}
+
 .run-controls {
   display: flex;
   flex: none;
@@ -1385,13 +1449,40 @@ input:focus-visible {
 }
 
 .output-badge svg {
-  width: 11px;
-  height: 11px;
+  width: 14px;
+  height: 14px;
+}
+
+/* 功能列 + 執行鍵：所有按鈕統一 24×24 + icon 14px + 圓角 6px（running 文字除外） */
+:is(.cmd-actions, .mini-row-actions) .icon-btn,
+:is(.cmd-actions, .mini-row-actions) .run-badge:not(.run-badge--running),
+:is(.cmd-actions, .mini-row-actions) .output-badge {
+  box-sizing: border-box;
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  border-radius: 6px;
+}
+
+:is(.cmd-actions, .mini-row-actions) .run-badge:not(.run-badge--running) {
+  font-size: calc(11px * var(--font-scale));
+}
+
+/* 不要誤傷 ⋮ 選單項目 */
+.cmd-actions .cmd-more-item {
+  width: 100%;
+  min-width: 0;
+  height: auto;
+  min-height: 0;
+  padding: 6px 8px;
+  border-radius: 6px;
 }
 
 .output-modal {
-  width: min(1100px, calc(100vw - 40px));
-  height: min(860px, calc(100vh - 40px));
+  width: calc(100vw - 40px);
+  height: calc(100vh - 40px);
   max-height: calc(100vh - 40px);
   overflow: hidden;
 }
@@ -1434,7 +1525,7 @@ input:focus-visible {
   background: var(--panel-input);
   color: var(--text);
   font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
-  font-size: calc(12px * var(--font-scale));
+  font-size: calc(13px * var(--font-scale));
   line-height: 1.55;
   tab-size: 2;
   white-space: pre-wrap;

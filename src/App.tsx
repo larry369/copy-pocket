@@ -536,6 +536,7 @@ const zhTW = {
   copyFailed: "複製失敗，請手動選取指令",
   editCommand: "修改指令",
   deleteCommand: "刪除指令",
+  moreActions: "更多操作",
   commandTitle: "標題",
   commandTitlePlaceholder: "標題可留空，例如：查看目前分支狀態",
   commandNote: "說明",
@@ -705,6 +706,7 @@ const en: Strings = {
   copyFailed: "Copy failed; please select the command manually",
   editCommand: "Edit command",
   deleteCommand: "Delete command",
+  moreActions: "More actions",
   commandTitle: "Title",
   commandTitlePlaceholder: "Title optional, e.g. Show current branch status",
   commandNote: "Notes",
@@ -1106,6 +1108,7 @@ export default function App() {
   } | null>(null);
   const [runResults, setRunResults] = useState<Record<string, RunResult>>({});
   const [outputItemId, setOutputItemId] = useState<string | null>(null);
+  const [cmdMenuId, setCmdMenuId] = useState<string | null>(null);
   const runningIdsRef = useRef<Set<string>>(new Set());
 
   const searchRef = useRef<HTMLInputElement | null>(null);
@@ -1275,6 +1278,8 @@ export default function App() {
       if (e.key === "Escape") {
         if (menuOpen) {
           setMenuOpen(false);
+        } else if (cmdMenuId) {
+          setCmdMenuId(null);
         } else if (confirmDialog) {
           setConfirmDialog(null);
         } else if (renamingGroupId) {
@@ -1306,6 +1311,7 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
     menuOpen,
+    cmdMenuId,
     confirmDialog,
     renamingGroupId,
     outputItemId,
@@ -1414,6 +1420,17 @@ export default function App() {
     window.addEventListener("pointerdown", onPointerDown);
     return () => window.removeEventListener("pointerdown", onPointerDown);
   }, [menuOpen]);
+
+  useEffect(() => {
+    if (!cmdMenuId) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (!(e.target instanceof Element) || !e.target.closest(".cmd-more")) {
+        setCmdMenuId(null);
+      }
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    return () => window.removeEventListener("pointerdown", onPointerDown);
+  }, [cmdMenuId]);
 
   const showToast = (message: string) => {
     setToast(message);
@@ -2459,33 +2476,7 @@ export default function App() {
 
     return (
       <div className="run-controls">
-        {status === "running" ? (
-          <button
-            type="button"
-            className="icon-btn run-btn run-btn--stop"
-            onClick={(e) => {
-              e.stopPropagation();
-              void handleStopCommand(item);
-            }}
-            title={t.stopCommand}
-            aria-label={t.stopCommand}
-          >
-            ■
-          </button>
-        ) : (
-          <button
-            type="button"
-            className="icon-btn run-btn"
-            onClick={(e) => {
-              e.stopPropagation();
-              void handleRunCommand(item);
-            }}
-            title={t.runCommand}
-            aria-label={t.runCommand}
-          >
-            ▶
-          </button>
-        )}
+        {/* 執行中 + 查看輸出 移到綠色 ▶ 左邊 */}
         {status === "running" && (
           <button
             type="button"
@@ -2496,32 +2487,6 @@ export default function App() {
             }}
           >
             {t.running}
-          </button>
-        )}
-        {status === "success" && (
-          <button
-            type="button"
-            className="run-badge run-badge--success"
-            onClick={(e) => {
-              e.stopPropagation();
-              setOutputItemId(item.id);
-            }}
-            title={t.viewOutput}
-          >
-            ✓
-          </button>
-        )}
-        {status === "error" && (
-          <button
-            type="button"
-            className="run-badge run-badge--error"
-            onClick={(e) => {
-              e.stopPropagation();
-              setOutputItemId(item.id);
-            }}
-            title={t.error}
-          >
-            !
           </button>
         )}
         {result && result.status !== "running" && (
@@ -2536,6 +2501,61 @@ export default function App() {
             aria-label={t.viewOutput}
           >
             <OutputIcon />
+          </button>
+        )}
+        {/* 打勾成功後，綠色箭頭再出現：✓ 在 ▶ 左邊 */}
+        {status === "success" && (
+          <button
+            type="button"
+            className="run-badge run-badge--success"
+            onClick={(e) => {
+              e.stopPropagation();
+              setOutputItemId(item.id);
+            }}
+            title={t.viewOutput}
+          >
+            ✓
+          </button>
+        )}
+        {/* ▶ -> ■ -> ✓ -> ▶：執行中 ■，打勾 ✓ 期間先不顯示 ▶，✓ 消失後 ▶ 再出現 */}
+        {status === "running" ? (
+          <button
+            type="button"
+            className="icon-btn run-btn run-btn--stop"
+            onClick={(e) => {
+              e.stopPropagation();
+              void handleStopCommand(item);
+            }}
+            title={t.stopCommand}
+            aria-label={t.stopCommand}
+          >
+            ■
+          </button>
+        ) : status === "success" ? null : (
+          <button
+            type="button"
+            className="icon-btn run-btn"
+            onClick={(e) => {
+              e.stopPropagation();
+              void handleRunCommand(item);
+            }}
+            title={t.runCommand}
+            aria-label={t.runCommand}
+          >
+            ▶
+          </button>
+        )}
+        {status === "error" && (
+          <button
+            type="button"
+            className="run-badge run-badge--error"
+            onClick={(e) => {
+              e.stopPropagation();
+              setOutputItemId(item.id);
+            }}
+            title={t.error}
+          >
+            !
           </button>
         )}
       </div>
@@ -2568,24 +2588,54 @@ export default function App() {
             <span className="cmd-title">{item.title}</span>
             <div className="cmd-actions">
               {renderRunControls(item)}
-              <button
-                type="button"
-                className="icon-btn"
-                onClick={() => openEditCmdForm(item)}
-                title={t.editCommand}
-                aria-label={t.editCommand}
-              >
-                <EditIcon />
-              </button>
-              <button
-                type="button"
-                className="icon-btn icon-btn--danger"
-                onClick={() => setConfirmDialog({ kind: "command", item })}
-                title={t.deleteCommand}
-                aria-label={t.deleteCommand}
-              >
-                <TrashIcon />
-              </button>
+              <div className="cmd-more">
+                <button
+                  type="button"
+                  className={`icon-btn cmd-more-btn${cmdMenuId === item.id ? " is-active" : ""}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setCmdMenuId((prev) => (prev === item.id ? null : item.id));
+                  }}
+                  title={t.moreActions}
+                  aria-label={t.moreActions}
+                  aria-haspopup="menu"
+                  aria-expanded={cmdMenuId === item.id}
+                >
+                  ⋮
+                </button>
+                {cmdMenuId === item.id && (
+                  <div className="cmd-more-menu" role="menu">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="cmd-more-item"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setCmdMenuId(null);
+                        openEditCmdForm(item);
+                      }}
+                      title={t.editCommand}
+                    >
+                      <EditIcon />
+                      <span>{t.editCommand}</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="cmd-more-item cmd-more-item--danger"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setCmdMenuId(null);
+                        setConfirmDialog({ kind: "command", item });
+                      }}
+                      title={t.deleteCommand}
+                    >
+                      <TrashIcon />
+                      <span>{t.deleteCommand}</span>
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
           <div className="cmd-code-wrap">
