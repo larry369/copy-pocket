@@ -1305,8 +1305,32 @@ input:focus-visible {
   pointer-events: auto;
 }
 
+/* 眼睛開啟（顯示標題）時，功能列也一起一直顯示 */
+.cmd-card:not(.hide-cmd-title) .cmd-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* 眼睛關閉（隱藏標題）時，功能列也一起隱藏；hover / focus 才顯示 */
+.cmd-card.hide-cmd-title .cmd-actions {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.cmd-card.hide-cmd-title:hover .cmd-actions,
+.cmd-card.hide-cmd-title:focus-within .cmd-actions,
+.cmd-card.hide-cmd-title.is-copied .cmd-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
 @media (hover: none) {
   .cmd-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .cmd-card.hide-cmd-title .cmd-actions {
     opacity: 1;
     pointer-events: auto;
   }
@@ -1853,6 +1877,12 @@ input:focus-visible {
     opacity: 1;
     pointer-events: auto;
   }
+}
+
+/* 眼睛開啟（顯示標題）時，mini 功能列也一起一直顯示 */
+.mini-row-wrap:not(:has(.mini-row.hide-mini-title)) .mini-row-actions {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .mini-row {

@@ -906,6 +906,16 @@ function CopyIcon() {
   );
 }
 
+function OutputIcon() {
+  return (
+    <Icon>
+      <rect x="3" y="3" width="18" height="18" rx="2" />
+      <path d="m7 11 2-2-2-2" />
+      <path d="M11 13h4" />
+    </Icon>
+  );
+}
+
 function EditIcon() {
   return (
     <Icon>
@@ -967,10 +977,11 @@ function PlusIcon() {
   );
 }
 
-function TitleIcon({ hidden }: { hidden: boolean }) {
+function EyeIcon({ hidden }: { hidden: boolean }) {
   return (
     <Icon>
-      <path d="M5 6h14M12 6v12M9 18h6" />
+      <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z" />
+      <circle cx="12" cy="12" r="3" />
       {hidden && <path d="M4 4l16 16" />}
     </Icon>
   );
@@ -2524,7 +2535,7 @@ export default function App() {
             title={t.viewOutput}
             aria-label={t.viewOutput}
           >
-            <CopyIcon />
+            <OutputIcon />
           </button>
         )}
       </div>
@@ -3423,7 +3434,7 @@ export default function App() {
           aria-label={t.commandTitle}
           aria-pressed={cmdTitlesVisible}
         >
-          <TitleIcon hidden={!cmdTitlesVisible} />
+          <EyeIcon hidden={!cmdTitlesVisible} />
         </button>
       </div>
 
