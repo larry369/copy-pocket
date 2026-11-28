@@ -2555,6 +2555,27 @@ export default function App() {
         <div className="cmd-main">
           <div className="cmd-title-row">
             <span className="cmd-title">{item.title}</span>
+            <div className="cmd-actions">
+              {renderRunControls(item)}
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => openEditCmdForm(item)}
+                title={t.editCommand}
+                aria-label={t.editCommand}
+              >
+                <EditIcon />
+              </button>
+              <button
+                type="button"
+                className="icon-btn icon-btn--danger"
+                onClick={() => setConfirmDialog({ kind: "command", item })}
+                title={t.deleteCommand}
+                aria-label={t.deleteCommand}
+              >
+                <TrashIcon />
+              </button>
+            </div>
           </div>
           <div className="cmd-code-wrap">
             <code
@@ -2588,27 +2609,6 @@ export default function App() {
               {isCopied ? <CheckIcon /> : <CopyIcon />}
             </button>
           </div>
-        </div>
-        <div className="cmd-actions">
-          {renderRunControls(item)}
-          <button
-            type="button"
-            className="icon-btn"
-            onClick={() => openEditCmdForm(item)}
-            title={t.editCommand}
-            aria-label={t.editCommand}
-          >
-            <EditIcon />
-          </button>
-          <button
-            type="button"
-            className="icon-btn icon-btn--danger"
-            onClick={() => setConfirmDialog({ kind: "command", item })}
-            title={t.deleteCommand}
-            aria-label={t.deleteCommand}
-          >
-            <TrashIcon />
-          </button>
         </div>
       </article>
     );

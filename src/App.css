@@ -1164,6 +1164,8 @@ input:focus-visible {
 }
 
 .cmd-title {
+  flex: 1 1 auto;
+  min-width: 0;
   overflow: hidden;
   color: var(--text);
   font-size: calc(12px * var(--font-scale));
@@ -1288,7 +1290,9 @@ input:focus-visible {
 .cmd-actions {
   display: flex;
   flex: none;
+  align-items: center;
   gap: 2px;
+  margin-left: auto;
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.16s;
@@ -2082,8 +2086,12 @@ input:focus-visible {
     gap: 10px;
   }
 
-  .cmd-actions {
-    align-self: flex-end;
+  .cmd-main {
+    width: 100%;
+  }
+
+  .cmd-title-row {
+    flex-wrap: wrap;
   }
 
   .statusbar {
