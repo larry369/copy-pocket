@@ -1480,6 +1480,135 @@ input:focus-visible {
   border-radius: 6px;
 }
 
+/* app 層右側輸出區塊：全高、涵蓋上半部（分類區塊右側）、不擠指令、不破壞原 grid */
+.app {
+  position: relative;
+}
+
+.app.has-output {
+  max-width: none;
+}
+
+.output-panel {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 8px;
+  box-sizing: border-box;
+  width: clamp(240px, 42%, 460px);
+  min-width: 200px;
+  min-height: 0;
+  padding: 10px;
+  border: 1px solid var(--border-soft);
+  border-radius: 9px;
+  background: var(--panel);
+  overflow: hidden;
+}
+
+/* 終端機在 app 右側獨立一欄：不疊在分類/指令上，內容區自動讓出空間 */
+.app.has-output .output-panel {
+  position: static;
+  width: auto;
+  min-width: 0;
+  align-self: stretch;
+}
+
+/* 分割模式 + 終端機：第三欄在最右側，整高、不遮擋分類與指令 */
+.app[data-layout="split"].has-output {
+  grid-template-areas:
+    "header header header"
+    "categories commands output"
+    "status status status";
+  grid-template-columns: 230px minmax(0, 1fr) clamp(240px, 28%, 420px);
+}
+
+.app[data-layout="split"] .output-panel {
+  grid-area: output;
+}
+
+/* 單欄模式 + 終端機：左欄分類+指令、右側整高終端機，不遮擋 */
+.app[data-layout="single"].has-output {
+  display: grid;
+  max-width: none;
+  grid-template-areas:
+    "header header"
+    "categories output"
+    "commands output"
+    "status status";
+  grid-template-columns: minmax(0, 1fr) clamp(240px, 32%, 420px);
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+}
+
+.app[data-layout="single"].has-output .app-header {
+  grid-area: header;
+}
+
+.app[data-layout="single"].has-output .category-area,
+.app[data-layout="single"].has-output .category-collapsed-bar {
+  grid-area: categories;
+  min-height: 0;
+}
+
+.app[data-layout="single"].has-output .command-area {
+  grid-area: commands;
+}
+
+.app[data-layout="single"].has-output .output-panel {
+  grid-area: output;
+}
+
+.app[data-layout="single"].has-output .statusbar {
+  grid-area: status;
+}
+
+.output-panel .panel-head {
+  flex: none;
+}
+
+.output-panel-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+
+.output-panel .output-sections {
+  flex: 1;
+  min-height: 0;
+}
+
+.output-panel .modal-actions {
+  flex: none;
+}
+
+/* 另開的獨立輸出視窗 */
+.output-window-root {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-sizing: border-box;
+  height: 100vh;
+  margin: 0;
+  padding: 16px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: calc(14px * var(--font-scale));
+}
+
+.output-window-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.output-window-sections {
+  flex: 1;
+  min-height: 0;
+}
+
 .output-modal {
   width: calc(100vw - 40px);
   height: calc(100vh - 40px);
@@ -1525,8 +1654,8 @@ input:focus-visible {
   background: var(--panel-input);
   color: var(--text);
   font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
-  font-size: calc(13px * var(--font-scale));
-  line-height: 1.55;
+  font-size: calc(11px * var(--font-scale));
+  line-height: 1.5;
   tab-size: 2;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -2119,6 +2248,8 @@ input:focus-visible {
   grid-template-rows: auto minmax(0, 1fr) auto;
   gap: 12px;
 }
+
+/* 右側輸出區塊不覆蓋原 split/single 的 grid-template-areas；不改 .app-header/.statusbar/.category-area/.command-area */
 
 .app[data-layout="split"] .app-header {
   grid-area: header;

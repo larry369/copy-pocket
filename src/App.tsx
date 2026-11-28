@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import appIconUrl from "../app-icon.png";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { open as openFolderDialog } from "@tauri-apps/plugin-dialog";
@@ -143,6 +144,7 @@ const MINI_MAX_WIDTH = 900;
 const MINI_MIN_HEIGHT = 240;
 const MINI_MAX_HEIGHT = 1200;
 const MAIN_MIN_SIZE = { width: 460, height: 480 };
+const TERMINAL_PANEL_WIDTH = 320;
 const MINI_COLLAPSED_SIZE = { width: MINI_MIN_WIDTH, height: 44 };
 const MINI_EXPANDED_SIZE = { width: MINI_MIN_WIDTH, height: 420 };
 
@@ -585,6 +587,7 @@ const zhTW = {
   error: "執行失敗",
   viewOutput: "查看輸出",
   outputTitle: "執行輸出",
+  terminal: "終端機",
   outputExitCode: "結束碼",
   outputCwd: "執行路徑",
   outputShell: "執行環境",
@@ -756,6 +759,7 @@ const en: Strings = {
   error: "Failed",
   viewOutput: "View output",
   outputTitle: "Execution output",
+  terminal: "Terminal",
   outputExitCode: "Exit code",
   outputCwd: "Working directory",
   outputShell: "Shell",
@@ -1107,7 +1111,10 @@ export default function App() {
     position: "before" | "after";
   } | null>(null);
   const [runResults, setRunResults] = useState<Record<string, RunResult>>({});
-  const [outputItemId, setOutputItemId] = useState<string | null>(null);
+  // 右側終端機區塊：以 in-flow 欄位呈現，不疊在分類/指令上、不遮擋內容；開啟時視窗往右加寬
+  const [outputPanelOpen, setOutputPanelOpen] = useState(false);
+  const [outputPanelItemId, setOutputPanelItemId] = useState<string | null>(null);
+  const appResizeRef = useRef<{ w: number; h: number } | null>(null);
   const [cmdMenuId, setCmdMenuId] = useState<string | null>(null);
   const runningIdsRef = useRef<Set<string>>(new Set());
 
@@ -1284,8 +1291,8 @@ export default function App() {
           setConfirmDialog(null);
         } else if (renamingGroupId) {
           setRenamingGroupId(null);
-        } else if (outputItemId) {
-          setOutputItemId(null);
+        } else if (outputPanelOpen) {
+          void closeOutputPanel();
         } else if (editingGroupDefaultsId) {
           setEditingGroupDefaultsId(null);
         } else if (catPanel !== "none" || showGroupAdd || cmdForm) {
@@ -1314,7 +1321,7 @@ export default function App() {
     cmdMenuId,
     confirmDialog,
     renamingGroupId,
-    outputItemId,
+    outputPanelOpen,
     editingGroupDefaultsId,
     catPanel,
     showGroupAdd,
@@ -2078,7 +2085,8 @@ export default function App() {
           error: response.error,
         },
       }));
-      if (status === "error") setOutputItemId(item.id);
+      setOutputPanelItemId(item.id);
+      if (status === "error") openOutputPanel(item.id);
       if (status === "success") {
         setTimeout(() => {
           setRunResults((prev) =>
@@ -2100,7 +2108,7 @@ export default function App() {
           error: error instanceof Error ? error.message : String(error),
         },
       }));
-      setOutputItemId(item.id);
+      openOutputPanel(item.id);
     } finally {
       runningIdsRef.current.delete(item.id);
     }
@@ -2467,6 +2475,54 @@ export default function App() {
         ? t.emptySearchHint
         : t.emptyCommandsHint;
 
+  // 終端機不維持視窗原寬、往右加寬一欄；順序重排避免中間擠壓畫面閃一下：
+  // 開啟=先加寬視窗再提交版面；關閉=先收起版面再收窄視窗還原。
+  const resizeWindowForTerminal = async (open: boolean) => {
+    if (!isTauri() || miniMode) return;
+    const win = getCurrentWindow();
+    try {
+      if (open) {
+        if (appResizeRef.current) return; // 已經往右加寬過，避免重複 +寬
+        const [factor, inner] = await Promise.all([win.scaleFactor(), win.innerSize()]);
+        const logical = inner.toLogical(factor);
+        appResizeRef.current = { w: logical.width, h: logical.height };
+        await win.setSize(new LogicalSize(logical.width + TERMINAL_PANEL_WIDTH, logical.height));
+      } else if (appResizeRef.current) {
+        const prev = appResizeRef.current;
+        appResizeRef.current = null;
+        await win.setSize(new LogicalSize(prev.w, prev.h));
+      }
+    } catch {}
+  };
+
+  // 等 webview 吃到新尺寸並重排後再提交終端機欄，避免擠壓中間態閃一下
+  const nextPaint = () =>
+    new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+
+  const setTerminalOpen = async (next: boolean) => {
+    if (next) {
+      await resizeWindowForTerminal(true);
+      await nextPaint();
+      flushSync(() => setOutputPanelOpen(true));
+    } else {
+      flushSync(() => setOutputPanelOpen(false));
+      await resizeWindowForTerminal(false);
+    }
+  };
+
+  const openOutputPanel = async (id: string) => {
+    await resizeWindowForTerminal(true);
+    await nextPaint();
+    flushSync(() => {
+      setOutputPanelItemId(id);
+      setOutputPanelOpen(true);
+    });
+  };
+
+  const closeOutputPanel = async () => {
+    await setTerminalOpen(false);
+  };
+
   const renderRunControls = (item: CommandItem) => {
     const group = groups.find((g) => g.id === item.groupId);
     const config = resolveEffectiveConfig(item, group);
@@ -2483,26 +2539,13 @@ export default function App() {
             className="run-badge run-badge--running"
             onClick={(e) => {
               e.stopPropagation();
-              setOutputItemId(item.id);
+              openOutputPanel(item.id);
             }}
           >
             {t.running}
           </button>
         )}
-        {result && result.status !== "running" && (
-          <button
-            type="button"
-            className="output-badge"
-            onClick={(e) => {
-              e.stopPropagation();
-              setOutputItemId(item.id);
-            }}
-            title={t.viewOutput}
-            aria-label={t.viewOutput}
-          >
-            <OutputIcon />
-          </button>
-        )}
+        {/* per-card 查看輸出鍵已移到眼睛左邊的工具列按鈕 */}
         {/* 打勾成功後，綠色箭頭再出現：✓ 在 ▶ 左邊 */}
         {status === "success" && (
           <button
@@ -2510,7 +2553,7 @@ export default function App() {
             className="run-badge run-badge--success"
             onClick={(e) => {
               e.stopPropagation();
-              setOutputItemId(item.id);
+              openOutputPanel(item.id);
             }}
             title={t.viewOutput}
           >
@@ -2551,7 +2594,7 @@ export default function App() {
             className="run-badge run-badge--error"
             onClick={(e) => {
               e.stopPropagation();
-              setOutputItemId(item.id);
+              openOutputPanel(item.id);
             }}
             title={t.error}
           >
@@ -2965,7 +3008,7 @@ export default function App() {
   }
 
   return (
-    <div className="app" data-layout={isWide ? "split" : "single"}>
+    <div className={`app${outputPanelOpen ? " has-output" : ""}`} data-layout={isWide ? "split" : "single"}>
       <header className="app-header" onPointerDown={startWindowDrag}>
         <div className="header-drag" data-tauri-drag-region />
         <input
@@ -3476,6 +3519,17 @@ export default function App() {
           <PlusIcon />
           <span>{t.group}</span>
         </button>
+        {/* 觀看終端機的輸出：移到眼睛左邊，開/關右側輸出區塊 */}
+        <button
+          type="button"
+          className={`action-btn list-actions-output${outputPanelOpen ? " is-active" : ""}`}
+          onClick={() => void (outputPanelOpen ? closeOutputPanel() : setTerminalOpen(true))}
+          title={t.viewOutput}
+          aria-label={t.viewOutput}
+          aria-pressed={outputPanelOpen}
+        >
+          <OutputIcon />
+        </button>
         <button
           type="button"
           className={`action-btn list-actions-title${cmdTitlesVisible ? " is-active" : ""}`}
@@ -3824,6 +3878,66 @@ export default function App() {
       </main>
       </div>
 
+      {outputPanelOpen && (() => {
+        const item = outputPanelItemId ? items.find((entry) => entry.id === outputPanelItemId) : undefined;
+        const result = outputPanelItemId ? runResults[outputPanelItemId] : undefined;
+        const output = result
+          ? [
+              result.stdout,
+              result.stderr ? `[stderr]\n${result.stderr}` : "",
+              result.error ? `[error]\n${result.error}` : "",
+            ]
+              .filter(Boolean)
+              .join("\n")
+          : "";
+        return (
+          <aside className="output-panel" aria-label={t.terminal}>
+            <div className="panel-head">
+              <div className="modal-title">{t.terminal}</div>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => void closeOutputPanel()}
+                title={t.cancel}
+                aria-label={t.cancel}
+              >
+                <CloseIcon />
+              </button>
+            </div>
+
+            {item && result ? (
+              <div className="output-panel-body">
+                <div className="output-meta">
+                  <span>{item.title || item.command}</span>
+                  <span>{t.outputExitCode}: {result.exitCode ?? "-"}</span>
+                  <span>{t.outputShell}: {shellLabel(result.shell, t) || "-"}</span>
+                </div>
+                <div className="output-meta">
+                  <span>{t.outputCwd}: {result.cwd || "-"}</span>
+                </div>
+                {/* 保留整個指令執行區塊：一個輸出 block；有錯也印在這裡，像終端機（stdout + stderr + error 併成一段，非真交錯） */}
+                <div className="output-section output-section--combined">
+                  <div className="form-label">{t.outputStdout}</div>
+                  <pre className="output-text">
+                    {[result.stdout, result.stderr, result.error].filter(Boolean).join("\n") || "-"}
+                  </pre>
+                </div>
+                <div className="modal-actions">
+                  <button type="button" className="btn" onClick={() => void copyOutput(output)}>
+                    {t.copyOutput}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="empty">
+                <strong>{t.terminal}</strong>
+                <span className="empty-text">{t.runCommand}</span>
+              </div>
+            )}
+          </aside>
+        );
+      })()}
+
       <footer className="statusbar">
         <span className="brand" aria-label="copy-pocket">
           <img className="brand-logo" src={appIconUrl} alt="" aria-hidden="true" />
@@ -3844,77 +3958,6 @@ export default function App() {
           {toast}
         </div>
       )}
-
-      {outputItemId && (() => {
-        const item = items.find((entry) => entry.id === outputItemId);
-        const result = runResults[outputItemId];
-        if (!item || !result) return null;
-        const output = [
-          result.stdout,
-          result.stderr ? `[stderr]\n${result.stderr}` : "",
-          result.error ? `[error]\n${result.error}` : "",
-        ]
-          .filter(Boolean)
-          .join("\n");
-        return (
-          <div
-            className="modal-backdrop"
-            onMouseDown={(e) => {
-              if (e.target === e.currentTarget) setOutputItemId(null);
-            }}
-          >
-            <div className="modal output-modal" role="dialog" aria-modal="true">
-              <div className="panel-head">
-                <div className="modal-title">{t.outputTitle}</div>
-                <button
-                  type="button"
-                  className="icon-btn"
-                  onClick={() => setOutputItemId(null)}
-                  title={t.cancel}
-                  aria-label={t.cancel}
-                >
-                  <CloseIcon />
-                </button>
-              </div>
-              <div className="output-meta">
-                <span>{item.title || item.command}</span>
-                <span>
-                  {t.outputExitCode}: {result.exitCode ?? "-"}
-                </span>
-                <span>
-                  {t.outputShell}: {shellLabel(result.shell, t) || "-"}
-                </span>
-              </div>
-              <div className="output-meta">
-                <span>
-                  {t.outputCwd}: {result.cwd || "-"}
-                </span>
-              </div>
-              <div className="form-row output-sections">
-                <div className="output-section">
-                  <div className="form-label">{t.outputStdout}</div>
-                  <pre className="output-text">{result.stdout || "-"}</pre>
-                </div>
-                <div className="output-section">
-                  <div className="form-label">{t.outputStderr}</div>
-                  <pre className="output-text output-text--error">
-                    {result.stderr || result.error || "-"}
-                  </pre>
-                </div>
-              </div>
-              <div className="modal-actions">
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => void copyOutput(output)}
-                >
-                  {t.copyOutput}
-                </button>
-              </div>
-            </div>
-          </div>
-        );
-      })()}
 
       {confirmDialog && (
         <div
