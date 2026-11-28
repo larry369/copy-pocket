@@ -144,7 +144,10 @@ const MINI_MAX_WIDTH = 900;
 const MINI_MIN_HEIGHT = 240;
 const MINI_MAX_HEIGHT = 1200;
 const MAIN_MIN_SIZE = { width: 460, height: 480 };
-const TERMINAL_PANEL_WIDTH = 320;
+const TERMINAL_PANEL_WIDTH = 420;
+const TERMINAL_MIN_WIDTH = 240;
+const TERMINAL_MAX_WIDTH = 900;
+const STORAGE_TERMINAL_WIDTH_KEY = "command_pocket_terminal_width_v1";
 const MINI_COLLAPSED_SIZE = { width: MINI_MIN_WIDTH, height: 44 };
 const MINI_EXPANDED_SIZE = { width: MINI_MIN_WIDTH, height: 420 };
 
@@ -416,6 +419,18 @@ function loadMiniWidth(): number {
   }
 }
 
+function loadTerminalWidth(): number {
+  try {
+    const raw = localStorage.getItem(STORAGE_TERMINAL_WIDTH_KEY);
+    if (raw === null) return TERMINAL_PANEL_WIDTH;
+    const value = Number(raw);
+    if (!Number.isFinite(value)) return TERMINAL_PANEL_WIDTH;
+    return Math.min(TERMINAL_MAX_WIDTH, Math.max(TERMINAL_MIN_WIDTH, Math.round(value)));
+  } catch {
+    return TERMINAL_PANEL_WIDTH;
+  }
+}
+
 function loadMiniHeight(): number {
   try {
     const raw = localStorage.getItem(STORAGE_MINI_HEIGHT_KEY);
@@ -588,6 +603,7 @@ const zhTW = {
   viewOutput: "查看輸出",
   outputTitle: "執行輸出",
   terminal: "終端機",
+  terminalResize: "拖曳調整終端機寬度",
   outputExitCode: "結束碼",
   outputCwd: "執行路徑",
   outputShell: "執行環境",
@@ -760,6 +776,7 @@ const en: Strings = {
   viewOutput: "View output",
   outputTitle: "Execution output",
   terminal: "Terminal",
+  terminalResize: "Drag to resize terminal width",
   outputExitCode: "Exit code",
   outputCwd: "Working directory",
   outputShell: "Shell",
@@ -909,6 +926,24 @@ function CopyIcon() {
       <rect x="9" y="9" width="12" height="12" rx="2" />
       <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
     </Icon>
+  );
+}
+
+function SpinnerIcon() {
+  return (
+    <svg
+      className="spinner-icon"
+      width="15"
+      height="15"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.4"
+      strokeLinecap="round"
+      aria-hidden="true"
+    >
+      <path d="M21 12a9 9 0 1 1-6.219-8.56" />
+    </svg>
   );
 }
 
@@ -1115,6 +1150,9 @@ export default function App() {
   const [outputPanelOpen, setOutputPanelOpen] = useState(false);
   const [outputPanelItemId, setOutputPanelItemId] = useState<string | null>(null);
   const appResizeRef = useRef<{ w: number; h: number } | null>(null);
+  const [terminalWidth, setTerminalWidth] = useState(loadTerminalWidth);
+  const terminalWidthRef = useRef(terminalWidth);
+  const terminalResizeRef = useRef<{ x: number; width: number } | null>(null);
   const [cmdMenuId, setCmdMenuId] = useState<string | null>(null);
   const runningIdsRef = useRef<Set<string>>(new Set());
 
@@ -1139,6 +1177,13 @@ export default function App() {
     x: number;
     y: number;
   } | null>(null);
+
+  useEffect(() => {
+    terminalWidthRef.current = terminalWidth;
+    try {
+      localStorage.setItem(STORAGE_TERMINAL_WIDTH_KEY, String(terminalWidth));
+    } catch {}
+  }, [terminalWidth]);
 
   useEffect(() => {
     localStorage.setItem(STORAGE_CATS_KEY, JSON.stringify(categories));
@@ -2486,7 +2531,7 @@ export default function App() {
         const [factor, inner] = await Promise.all([win.scaleFactor(), win.innerSize()]);
         const logical = inner.toLogical(factor);
         appResizeRef.current = { w: logical.width, h: logical.height };
-        await win.setSize(new LogicalSize(logical.width + TERMINAL_PANEL_WIDTH, logical.height));
+        await win.setSize(new LogicalSize(logical.width + terminalWidthRef.current, logical.height));
       } else if (appResizeRef.current) {
         const prev = appResizeRef.current;
         appResizeRef.current = null;
@@ -2523,6 +2568,29 @@ export default function App() {
     await setTerminalOpen(false);
   };
 
+  // 左側拖曳把手：自由拉寬/縮窄終端機欄（不遮擋、不擋主區），寬度會記住
+  const startTerminalResize = (e: React.PointerEvent<HTMLElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    terminalResizeRef.current = { x: e.clientX, width: terminalWidth };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
+  const moveTerminalResize = (e: React.PointerEvent<HTMLElement>) => {
+    const start = terminalResizeRef.current;
+    if (!start) return;
+    const max = Math.max(TERMINAL_MIN_WIDTH + 80, Math.min(TERMINAL_MAX_WIDTH, window.innerWidth - 260));
+    const next = Math.min(max, Math.max(TERMINAL_MIN_WIDTH, Math.round(start.width + (start.x - e.clientX))));
+    setTerminalWidth(next);
+  };
+
+  const endTerminalResize = (e: React.PointerEvent<HTMLElement>) => {
+    terminalResizeRef.current = null;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+  };
+
   const renderRunControls = (item: CommandItem) => {
     const group = groups.find((g) => g.id === item.groupId);
     const config = resolveEffectiveConfig(item, group);
@@ -2537,12 +2605,14 @@ export default function App() {
           <button
             type="button"
             className="run-badge run-badge--running"
+            title={t.running}
+            aria-label={t.running}
             onClick={(e) => {
               e.stopPropagation();
               openOutputPanel(item.id);
             }}
           >
-            {t.running}
+            <SpinnerIcon />
           </button>
         )}
         {/* per-card 查看輸出鍵已移到眼睛左邊的工具列按鈕 */}
@@ -2561,6 +2631,20 @@ export default function App() {
           </button>
         )}
         {/* ▶ -> ■ -> ✓ -> ▶：執行中 ■，打勾 ✓ 期間先不顯示 ▶，✓ 消失後 ▶ 再出現 */}
+        {/* 執行失敗：! 放在綠色 ▶ 左側 */}
+        {status === "error" && (
+          <button
+            type="button"
+            className="run-badge run-badge--error"
+            onClick={(e) => {
+              e.stopPropagation();
+              openOutputPanel(item.id);
+            }}
+            title={t.error}
+          >
+            !
+          </button>
+        )}
         {status === "running" ? (
           <button
             type="button"
@@ -2586,19 +2670,6 @@ export default function App() {
             aria-label={t.runCommand}
           >
             ▶
-          </button>
-        )}
-        {status === "error" && (
-          <button
-            type="button"
-            className="run-badge run-badge--error"
-            onClick={(e) => {
-              e.stopPropagation();
-              openOutputPanel(item.id);
-            }}
-            title={t.error}
-          >
-            !
           </button>
         )}
       </div>
@@ -3008,7 +3079,11 @@ export default function App() {
   }
 
   return (
-    <div className={`app${outputPanelOpen ? " has-output" : ""}`} data-layout={isWide ? "split" : "single"}>
+    <div
+      className={`app${outputPanelOpen ? " has-output" : ""}`}
+      data-layout={isWide ? "split" : "single"}
+      style={{ "--terminal-width": `${terminalWidth}px` } as React.CSSProperties}
+    >
       <header className="app-header" onPointerDown={startWindowDrag}>
         <div className="header-drag" data-tauri-drag-region />
         <input
@@ -3519,17 +3594,6 @@ export default function App() {
           <PlusIcon />
           <span>{t.group}</span>
         </button>
-        {/* 觀看終端機的輸出：移到眼睛左邊，開/關右側輸出區塊 */}
-        <button
-          type="button"
-          className={`action-btn list-actions-output${outputPanelOpen ? " is-active" : ""}`}
-          onClick={() => void (outputPanelOpen ? closeOutputPanel() : setTerminalOpen(true))}
-          title={t.viewOutput}
-          aria-label={t.viewOutput}
-          aria-pressed={outputPanelOpen}
-        >
-          <OutputIcon />
-        </button>
         <button
           type="button"
           className={`action-btn list-actions-title${cmdTitlesVisible ? " is-active" : ""}`}
@@ -3539,6 +3603,17 @@ export default function App() {
           aria-pressed={cmdTitlesVisible}
         >
           <EyeIcon hidden={!cmdTitlesVisible} />
+        </button>
+        {/* 觀看終端機的輸出：放在眼睛右邊、右側，開/關右側輸出區塊 */}
+        <button
+          type="button"
+          className={`action-btn list-actions-output${outputPanelOpen ? " is-active" : ""}`}
+          onClick={() => void (outputPanelOpen ? closeOutputPanel() : setTerminalOpen(true))}
+          title={t.viewOutput}
+          aria-label={t.viewOutput}
+          aria-pressed={outputPanelOpen}
+        >
+          <OutputIcon />
         </button>
       </div>
 
@@ -3892,6 +3967,16 @@ export default function App() {
           : "";
         return (
           <aside className="output-panel" aria-label={t.terminal}>
+            <div
+              className="terminal-resizer"
+              role="separator"
+              aria-orientation="vertical"
+              aria-label={t.terminalResize}
+              onPointerDown={startTerminalResize}
+              onPointerMove={moveTerminalResize}
+              onPointerUp={endTerminalResize}
+              onPointerCancel={endTerminalResize}
+            />
             <div className="panel-head">
               <div className="modal-title">{t.terminal}</div>
               <button

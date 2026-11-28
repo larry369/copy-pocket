@@ -1434,8 +1434,28 @@ input:focus-visible {
 }
 
 .run-badge--running {
-  border-color: var(--accent);
+  border: 0;
+  background: transparent;
   color: var(--accent);
+}
+
+/* 執行中：旋轉圖案取代文字 */
+.spinner-icon {
+  display: block;
+  transform-origin: 50% 50%;
+  animation: spinner-rotate 0.8s linear infinite;
+}
+
+@keyframes spinner-rotate {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner-icon {
+    animation: none;
+  }
 }
 
 .run-badge--success {
@@ -1507,10 +1527,40 @@ input:focus-visible {
 
 /* 終端機在 app 右側獨立一欄：不疊在分類/指令上，內容區自動讓出空間 */
 .app.has-output .output-panel {
-  position: static;
+  position: relative;
   width: auto;
   min-width: 0;
   align-self: stretch;
+}
+
+/* 左側拖曳把手：自由拉寬/縮窄終端機欄 */
+.terminal-resizer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 3;
+  width: 8px;
+  cursor: ew-resize;
+  touch-action: none;
+  background: transparent;
+}
+
+.terminal-resizer::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 2px;
+  border-radius: 2px;
+  background: transparent;
+  transition: background 0.15s;
+}
+
+.terminal-resizer:hover::before,
+.terminal-resizer:active::before {
+  background: var(--accent);
 }
 
 /* 分割模式 + 終端機：第三欄在最右側，整高、不遮擋分類與指令 */
@@ -1519,7 +1569,7 @@ input:focus-visible {
     "header header header"
     "categories commands output"
     "status status status";
-  grid-template-columns: 230px minmax(0, 1fr) clamp(240px, 28%, 420px);
+  grid-template-columns: 230px minmax(0, 1fr) var(--terminal-width, 420px);
 }
 
 .app[data-layout="split"] .output-panel {
@@ -1535,7 +1585,7 @@ input:focus-visible {
     "categories output"
     "commands output"
     "status status";
-  grid-template-columns: minmax(0, 1fr) clamp(240px, 32%, 420px);
+  grid-template-columns: minmax(0, 1fr) var(--terminal-width, 420px);
   grid-template-rows: auto auto minmax(0, 1fr) auto;
 }
 
