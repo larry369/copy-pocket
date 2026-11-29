@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import appIconUrl from "../app-icon.png";
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import { open as openFolderDialog } from "@tauri-apps/plugin-dialog";
 import { getCurrentWindow, LogicalPosition, LogicalSize } from "@tauri-apps/api/window";
 
@@ -41,7 +41,7 @@ interface EffectiveRunConfig {
   shell?: Shell;
 }
 
-type RunStatus = "idle" | "running" | "success" | "error";
+type RunStatus = "idle" | "running" | "success" | "error" | "stopped";
 
 interface RunResult {
   status: RunStatus;
@@ -50,16 +50,24 @@ interface RunResult {
   shell?: Shell;
   stdout: string;
   stderr: string;
+  startedAt?: number;
   error?: string;
 }
 
-interface ExecuteResponse {
-  success: boolean;
-  exitCode?: number | null;
-  stdoutTail?: string;
-  stderrTail?: string;
-  error?: string;
-}
+type CommandEvent =
+  | { kind: "started"; runId: string; commandId: string; pid?: number | null }
+  | { kind: "output"; runId: string; commandId: string; stream: string; text: string }
+  | {
+      kind: "finished";
+      runId: string;
+      commandId: string;
+      success: boolean;
+      stopped: boolean;
+      exitCode?: number | null;
+      stdoutTail: string;
+      stderrTail: string;
+      error?: string | null;
+    };
 
 type CmdForm = { mode: "add" } | { mode: "edit"; item: CommandItem };
 
@@ -614,6 +622,9 @@ const zhTW = {
   running: "執行中",
   success: "執行成功",
   error: "執行失敗",
+  stopped: "已停止",
+  runningElapsed: "執行時間 {seconds} 秒",
+  commandStopped: "指令已停止",
   viewOutput: "查看輸出",
   outputTitle: "執行輸出",
   terminal: "終端機",
@@ -791,6 +802,9 @@ const en: Strings = {
   running: "Running",
   success: "Succeeded",
   error: "Failed",
+  stopped: "Stopped",
+  runningElapsed: "Running for {seconds}s",
+  commandStopped: "Command stopped",
   viewOutput: "View output",
   outputTitle: "Execution output",
   terminal: "Terminal",
@@ -1165,6 +1179,9 @@ export default function App() {
     position: "before" | "after";
   } | null>(null);
   const [runResults, setRunResults] = useState<Record<string, RunResult>>({});
+  const [now, setNow] = useState(Date.now());
+  const pendingOutputRef = useRef<Record<string, { stdout: string; stderr: string }>>({});
+  const outputFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // 右側終端機區塊：以 in-flow 欄位呈現，不疊在分類/指令上、不遮擋內容；開啟時視窗往右加寬
   const [outputPanelOpen, setOutputPanelOpen] = useState(false);
   const [outputPanelItemId, setOutputPanelItemId] = useState<string | null>(null);
@@ -1206,6 +1223,20 @@ export default function App() {
       localStorage.setItem(STORAGE_TERMINAL_WIDTH_KEY, String(terminalWidth));
     } catch {}
   }, [terminalWidth]);
+
+  const hasRunningCommand = Object.values(runResults).some((result) => result.status === "running");
+  useEffect(() => {
+    if (!hasRunningCommand) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [hasRunningCommand]);
+
+  useEffect(
+    () => () => {
+      if (outputFlushTimerRef.current !== null) clearTimeout(outputFlushTimerRef.current);
+    },
+    [],
+  );
 
   useEffect(() => {
     localStorage.setItem(STORAGE_CATS_KEY, JSON.stringify(categories));
@@ -2166,6 +2197,35 @@ export default function App() {
     }
   };
 
+  const flushPendingOutput = () => {
+    outputFlushTimerRef.current = null;
+    const pending = pendingOutputRef.current;
+    pendingOutputRef.current = {};
+    setRunResults((prev) => {
+      const next = { ...prev };
+      for (const [id, chunk] of Object.entries(pending)) {
+        const current = next[id];
+        if (!current) continue;
+        next[id] = {
+          ...current,
+          stdout: truncateOutput(current.stdout + chunk.stdout),
+          stderr: truncateOutput(current.stderr + chunk.stderr),
+        };
+      }
+      return next;
+    });
+  };
+
+  const queueOutput = (id: string, stream: string, text: string) => {
+    const pending = pendingOutputRef.current;
+    const entry = pending[id] ?? (pending[id] = { stdout: "", stderr: "" });
+    if (stream === "stdout") entry.stdout += text;
+    else entry.stderr += text;
+    if (outputFlushTimerRef.current === null) {
+      outputFlushTimerRef.current = setTimeout(flushPendingOutput, 60);
+    }
+  };
+
   const handleRunCommand = async (item: CommandItem) => {
     const config = resolveEffectiveConfig(
       item,
@@ -2181,7 +2241,10 @@ export default function App() {
       return;
     }
 
+    const startedAt = Date.now();
+    const runId = `${item.id}:${startedAt}:${Math.random()}`;
     runningIdsRef.current.add(item.id);
+    delete pendingOutputRef.current[item.id];
     setRunResults((prev) => ({
       ...prev,
       [item.id]: {
@@ -2190,36 +2253,40 @@ export default function App() {
         shell: config.shell,
         stdout: "",
         stderr: "",
+        startedAt,
       },
     }));
 
-    try {
-      const response = await invoke<ExecuteResponse>("execute_command", {
-        commandId: item.id,
-        command: item.command,
-        shell: config.shell,
-        cwd: config.cwd ?? null,
-      });
-      const stdout = truncateOutput(response.stdoutTail);
-      const stderr = truncateOutput(response.stderrTail);
-      const status: RunStatus =
-        response.success && response.exitCode === 0
+    const channel = new Channel<CommandEvent>((event) => {
+      if (event.runId !== runId || event.commandId !== item.id) return;
+      if (event.kind === "output") {
+        queueOutput(item.id, event.stream, event.text);
+        return;
+      }
+      if (event.kind === "started") return;
+
+      flushPendingOutput();
+      runningIdsRef.current.delete(item.id);
+
+      const status: RunStatus = event.stopped
+        ? "stopped"
+        : event.success && event.exitCode === 0
           ? "success"
           : "error";
       setRunResults((prev) => ({
         ...prev,
         [item.id]: {
+          ...(prev[item.id] ?? { stdout: "", stderr: "" }),
           status,
-          exitCode: response.exitCode ?? null,
+          exitCode: event.exitCode ?? null,
           cwd: config.cwd,
           shell: config.shell,
-          stdout,
-          stderr,
-          error: response.error,
+          stdout: truncateOutput(event.stdoutTail),
+          stderr: truncateOutput(event.stderrTail),
+          error: event.error ?? (event.stopped ? t.commandStopped : undefined),
         },
       }));
       setOutputPanelItemId(item.id);
-      if (status === "error") openOutputPanel(item.id);
       if (status === "success") {
         setTimeout(() => {
           setRunResults((prev) =>
@@ -2229,21 +2296,30 @@ export default function App() {
           );
         }, 1800);
       }
+    });
+
+    try {
+      await invoke("execute_command", {
+        runId,
+        commandId: item.id,
+        command: item.command,
+        shell: config.shell,
+        cwd: config.cwd ?? null,
+        onEvent: channel,
+      });
     } catch (error) {
+      delete pendingOutputRef.current[item.id];
+      runningIdsRef.current.delete(item.id);
       setRunResults((prev) => ({
         ...prev,
         [item.id]: {
+          ...(prev[item.id] ?? { stdout: "", stderr: "" }),
           status: "error",
           cwd: config.cwd,
           shell: config.shell,
-          stdout: "",
-          stderr: "",
           error: error instanceof Error ? error.message : String(error),
         },
       }));
-      openOutputPanel(item.id);
-    } finally {
-      runningIdsRef.current.delete(item.id);
     }
   };
 
@@ -2724,6 +2800,19 @@ export default function App() {
           .filter(Boolean)
           .join("\n")
       : "";
+    const statusText =
+      result?.status === "running"
+        ? t.running
+        : result?.status === "success"
+          ? t.success
+          : result?.status === "error"
+            ? t.error
+            : result?.status === "stopped"
+              ? t.stopped
+              : "";
+    const elapsedSeconds = result?.startedAt
+      ? Math.max(0, Math.floor((now - result.startedAt) / 1000))
+      : 0;
     return (
       <aside className="output-panel" aria-label={t.terminal}>
         <div
@@ -2759,6 +2848,24 @@ export default function App() {
             <div className="output-meta">
               <span>{t.outputCwd}: {result.cwd || "-"}</span>
             </div>
+            {statusText && (
+              <div className={`output-status output-status--${result.status}`}>
+                {result.status === "running" && <SpinnerIcon />}
+                <span>{statusText}</span>
+                {result.status === "running" && (
+                  <span>{fmt(t.runningElapsed, { seconds: elapsedSeconds })}</span>
+                )}
+                {result.status === "running" && (
+                  <button
+                    type="button"
+                    className="btn btn--sm btn--danger"
+                    onClick={() => void handleStopCommand(item)}
+                  >
+                    {t.stopCommand}
+                  </button>
+                )}
+              </div>
+            )}
             {/* 保留整個指令執行區塊：一個輸出 block；有錯也印在這裡，像終端機（stdout + stderr + error 併成一段，非真交錯） */}
             <div className="output-section output-section--combined">
               <div className="form-label">{t.outputStdout}</div>
@@ -2834,6 +2941,19 @@ export default function App() {
             title={t.error}
           >
             !
+          </button>
+        )}
+        {status === "stopped" && (
+          <button
+            type="button"
+            className="run-badge run-badge--stopped"
+            onClick={(e) => {
+              e.stopPropagation();
+              openOutputPanel(item.id);
+            }}
+            title={t.stopped}
+          >
+            ■
           </button>
         )}
         {status === "running" ? (

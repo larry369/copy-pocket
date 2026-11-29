@@ -1468,6 +1468,41 @@ input:focus-visible {
   color: var(--danger);
 }
 
+.run-badge--stopped {
+  border-color: var(--muted);
+  color: var(--muted);
+}
+
+.output-status {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: calc(11px * var(--font-scale));
+}
+
+.output-status .spinner-icon {
+  width: calc(11px * var(--font-scale));
+  height: calc(11px * var(--font-scale));
+}
+
+.output-status--running {
+  color: var(--accent);
+}
+
+.output-status--success {
+  color: #4ade80;
+}
+
+.output-status--error {
+  color: var(--danger);
+}
+
+.output-status .btn {
+  margin-left: auto;
+}
+
 .output-badge svg {
   width: 14px;
   height: 14px;

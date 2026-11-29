@@ -1,26 +1,54 @@
 use std::collections::HashMap;
-use std::io::Read;
+use std::io::{BufRead, BufReader, Read};
 use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
-use std::sync::Mutex;
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tauri::ipc::Channel;
 use tauri::State;
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct ProcessRegistry {
-    children: Mutex<HashMap<String, Child>>,
+    children: Arc<Mutex<HashMap<String, Child>>>,
 }
 
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ExecuteResult {
-    success: bool,
-    exit_code: Option<i32>,
-    stdout_tail: String,
-    stderr_tail: String,
-    error: Option<String>,
+#[derive(serde::Serialize, Clone)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum CommandEvent {
+    Started {
+        run_id: String,
+        command_id: String,
+        pid: Option<u32>,
+    },
+    Output {
+        run_id: String,
+        command_id: String,
+        stream: String,
+        text: String,
+    },
+    Finished {
+        run_id: String,
+        command_id: String,
+        success: bool,
+        stopped: bool,
+        exit_code: Option<i32>,
+        stdout_tail: String,
+        stderr_tail: String,
+        error: Option<String>,
+    },
 }
+
+type EventSender = Arc<Mutex<Channel<CommandEvent>>>;
 
 const OUTPUT_LIMIT: usize = 16_000;
+const OUTPUT_BUFFER_BYTES: usize = OUTPUT_LIMIT * 4;
+const OUTPUT_COMPACT_AT: usize = OUTPUT_BUFFER_BYTES * 2;
+
+#[derive(Default)]
+struct StreamTails {
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+}
 
 fn tail(bytes: &[u8]) -> String {
     let text = String::from_utf8_lossy(bytes);
@@ -34,6 +62,83 @@ fn tail(bytes: &[u8]) -> String {
         .into_iter()
         .rev()
         .collect()
+}
+
+fn append_bounded(buffer: &mut Vec<u8>, chunk: &[u8]) {
+    buffer.extend_from_slice(chunk);
+    if buffer.len() > OUTPUT_COMPACT_AT {
+        let excess = buffer.len() - OUTPUT_BUFFER_BYTES;
+        buffer.drain(0..excess);
+    }
+}
+
+fn send_event(sender: &EventSender, event: CommandEvent) {
+    if let Ok(channel) = sender.lock() {
+        let _ = channel.send(event);
+    }
+}
+
+fn flush_output(
+    sender: &EventSender,
+    run_id: &str,
+    command_id: &str,
+    stream: &str,
+    pending: &mut String,
+) {
+    if pending.is_empty() {
+        return;
+    }
+    send_event(
+        sender,
+        CommandEvent::Output {
+            run_id: run_id.to_string(),
+            command_id: command_id.to_string(),
+            stream: stream.to_string(),
+            text: std::mem::take(pending),
+        },
+    );
+}
+
+fn spawn_stream_reader(
+    pipe: impl Read + Send + 'static,
+    stream: &'static str,
+    run_id: String,
+    command_id: String,
+    events: EventSender,
+    tails: Arc<Mutex<StreamTails>>,
+) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        let mut reader = BufReader::new(pipe);
+        let mut line = Vec::new();
+        let mut pending = String::new();
+        let mut last_flush = Instant::now();
+
+        loop {
+            line.clear();
+            match reader.read_until(b'\n', &mut line) {
+                Ok(0) => break,
+                Ok(_) => {
+                    let text = String::from_utf8_lossy(&line).into_owned();
+                    if let Ok(mut tails) = tails.lock() {
+                        let target = if stream == "stdout" {
+                            &mut tails.stdout
+                        } else {
+                            &mut tails.stderr
+                        };
+                        append_bounded(target, text.as_bytes());
+                    }
+                    pending.push_str(&text);
+                    if pending.len() >= 2048 || last_flush.elapsed() >= Duration::from_millis(40) {
+                        flush_output(&events, &run_id, &command_id, stream, &mut pending);
+                        last_flush = Instant::now();
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+
+        flush_output(&events, &run_id, &command_id, stream, &mut pending);
+    })
 }
 
 fn configure_command(command: &mut Command) {
@@ -69,12 +174,16 @@ fn build_command(shell: &str, command: &str) -> Command {
 
 #[tauri::command]
 pub fn execute_command(
+    run_id: String,
     command_id: String,
     command: String,
     shell: String,
     cwd: Option<String>,
+    on_event: Channel<CommandEvent>,
     registry: State<'_, ProcessRegistry>,
-) -> Result<ExecuteResult, String> {
+) -> Result<(), String> {
+    let events: EventSender = Arc::new(Mutex::new(on_event));
+
     if shell != "powershell" && shell != "cmd" {
         return Err("unsupported shell".into());
     }
@@ -83,67 +192,147 @@ pub fn execute_command(
     if let Some(ref path) = cwd {
         let dir = PathBuf::from(path);
         if !dir.is_dir() {
-            return Ok(ExecuteResult {
-                success: false,
-                exit_code: None,
-                stdout_tail: String::new(),
-                stderr_tail: String::new(),
-                error: Some(format!(
-                    "working directory does not exist or is not absolute: {path}"
-                )),
-            });
+            send_event(
+                &events,
+                CommandEvent::Finished {
+                    run_id,
+                    command_id,
+                    success: false,
+                    stopped: false,
+                    exit_code: None,
+                    stdout_tail: String::new(),
+                    stderr_tail: String::new(),
+                    error: Some(format!(
+                        "working directory does not exist or is not absolute: {path}"
+                    )),
+                },
+            );
+            return Ok(());
         }
     }
 
-    let mut child = {
-        let mut registry = registry.children.lock().map_err(|e| e.to_string())?;
-        if let Some(existing) = registry.get_mut(&command_id) {
+    {
+        let mut children = registry.children.lock().map_err(|e| e.to_string())?;
+        if let Some(existing) = children.get_mut(&command_id) {
             let _ = existing.kill();
-            let _ = existing.wait();
-            registry.remove(&command_id);
         }
-        let mut built = build_command(&shell, &command);
-        built
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        if let Some(path) = &cwd {
-            built.current_dir(path);
+        children.remove(&command_id);
+    }
+
+    let mut built = build_command(&shell, &command);
+    built
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if let Some(path) = &cwd {
+        built.current_dir(path);
+    }
+    let mut child = built.spawn().map_err(|e| e.to_string())?;
+    let pid = child.id();
+    let stdout_pipe = child.stdout.take();
+    let stderr_pipe = child.stderr.take();
+
+    {
+        let mut children = registry.children.lock().map_err(|e| e.to_string())?;
+        children.insert(command_id.clone(), child);
+    }
+
+    send_event(
+        &events,
+        CommandEvent::Started {
+            run_id: run_id.clone(),
+            command_id: command_id.clone(),
+            pid: Some(pid),
+        },
+    );
+
+    let tails = Arc::new(Mutex::new(StreamTails::default()));
+    let stdout_thread = stdout_pipe.map(|pipe| {
+        spawn_stream_reader(
+            pipe,
+            "stdout",
+            run_id.clone(),
+            command_id.clone(),
+            events.clone(),
+            tails.clone(),
+        )
+    });
+    let stderr_thread = stderr_pipe.map(|pipe| {
+        spawn_stream_reader(
+            pipe,
+            "stderr",
+            run_id.clone(),
+            command_id.clone(),
+            events.clone(),
+            tails.clone(),
+        )
+    });
+
+    let children = registry.children.clone();
+    let wait_command_id = command_id.clone();
+    let wait_events = events.clone();
+    let wait_tails = tails;
+    std::thread::spawn(move || {
+        let final_status: Option<ExitStatus> = loop {
+            let status = {
+                let mut children = match children.lock() {
+                    Ok(children) => children,
+                    Err(_) => break None,
+                };
+                match children.get_mut(&wait_command_id) {
+                    Some(child) if child.id() == pid => child.try_wait().ok().flatten(),
+                    _ => break None,
+                }
+            };
+            if let Some(status) = status {
+                break Some(status);
+            }
+            std::thread::sleep(Duration::from_millis(40));
+        };
+
+        if let Some(handle) = stdout_thread {
+            let _ = handle.join();
         }
-        built.spawn().map_err(|e| e.to_string())?
-    };
+        if let Some(handle) = stderr_thread {
+            let _ = handle.join();
+        }
 
-    let mut stdout = Vec::new();
-    let mut stderr = Vec::new();
-    if let Some(mut pipe) = child.stdout.take() {
-        let _ = pipe.read_to_end(&mut stdout);
-    }
-    if let Some(mut pipe) = child.stderr.take() {
-        let _ = pipe.read_to_end(&mut stderr);
-    }
-    let status = child.wait().map_err(|e| e.to_string())?;
+        if let Ok(mut children) = children.lock() {
+            if children.get(&wait_command_id).map(|child| child.id()) == Some(pid) {
+                children.remove(&wait_command_id);
+            }
+        }
 
-    let mut registry = registry.children.lock().map_err(|e| e.to_string())?;
-    registry.remove(&command_id);
+        let (stdout_tail, stderr_tail) = match wait_tails.lock() {
+            Ok(tails) => (tail(&tails.stdout), tail(&tails.stderr)),
+            Err(_) => (String::new(), String::new()),
+        };
 
-    Ok(ExecuteResult {
-        success: status.success(),
-        exit_code: status.code(),
-        stdout_tail: tail(&stdout),
-        stderr_tail: tail(&stderr),
-        error: None,
-    })
+        send_event(
+            &wait_events,
+            CommandEvent::Finished {
+                run_id,
+                command_id: wait_command_id,
+                success: final_status.as_ref().map(|s| s.success()).unwrap_or(false),
+                stopped: final_status.is_none(),
+                exit_code: final_status.as_ref().and_then(|s| s.code()),
+                stdout_tail,
+                stderr_tail,
+                error: None,
+            },
+        );
+    });
+
+    Ok(())
 }
 
 #[tauri::command]
 pub fn stop_command(command_id: String, registry: State<'_, ProcessRegistry>) -> Result<bool, String> {
-    let mut registry = registry.children.lock().map_err(|e| e.to_string())?;
-    let Some(child) = registry.get_mut(&command_id) else {
+    let mut children = registry.children.lock().map_err(|e| e.to_string())?;
+    let Some(child) = children.get_mut(&command_id) else {
         return Ok(false);
     };
     child.kill().map_err(|e| e.to_string())?;
-    let _ = child.wait();
-    registry.remove(&command_id);
     Ok(true)
 }
 
@@ -151,3 +340,31 @@ pub fn stop_command(command_id: String, registry: State<'_, ProcessRegistry>) ->
 pub fn greet(name: &str) -> String {
     format!("Hello, {}! You've been greeted from Rust!", name)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn command_event_fields_are_camel_case() {
+        let event = CommandEvent::Finished {
+            run_id: "run".into(),
+            command_id: "cmd".into(),
+            success: true,
+            stopped: false,
+            exit_code: Some(0),
+            stdout_tail: String::new(),
+            stderr_tail: String::new(),
+            error: None,
+        };
+        let json = serde_json::to_value(&event).unwrap();
+        assert_eq!(json["kind"], "finished");
+        assert_eq!(json["runId"], "run");
+        assert_eq!(json["commandId"], "cmd");
+        assert_eq!(json["exitCode"], 0);
+        assert_eq!(json["stdoutTail"], "");
+    }
+}
+
+
+
