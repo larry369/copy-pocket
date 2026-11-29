@@ -1977,6 +1977,15 @@ input:focus-visible {
   touch-action: none;
 }
 
+/* 展開下拉區塊時，寬度握把回到右側整條，收合時才貼著膠囊右緣 */
+.mini-root.is-expanded .mini-resize-grip {
+  top: 44px;
+  right: 0;
+  bottom: 12px;
+  left: auto;
+  height: auto;
+}
+
 .mini-resize-grip::after {
   content: "";
   width: 3px;

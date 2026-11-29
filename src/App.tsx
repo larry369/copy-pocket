@@ -1189,6 +1189,7 @@ export default function App() {
   const codePanRef = useRef<{ x: number; scrollLeft: number; moved: boolean } | null>(null);
   const suppressCodeClickRef = useRef(false);
   const collapseWidthRef = useRef<number | null>(null);
+  const layoutResizeGuardRef = useRef(false);
   const miniResizeRef = useRef<{ x: number; width: number; height: number } | null>(null);
   const miniHeightResizeRef = useRef<{ y: number; height: number } | null>(null);
   const miniResizingRef = useRef(false);
@@ -1487,7 +1488,19 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const onResize = () => setLayoutOverride(null);
+    const onResize = () => {
+      // 自己為 terminal 加減寬的 resize 不處理，避免覆蓋記住的原始寬度
+      if (layoutResizeGuardRef.current) return;
+      // 終端機開著時使用者自行拉過視窗：把新寬度當成關閉後要保留的寬度
+      if (appResizeRef.current && document.documentElement.dataset.view !== "mini") {
+        appResizeRef.current = {
+          ...appResizeRef.current,
+          w: Math.round(window.outerWidth || window.innerWidth),
+          h: Math.round(window.outerHeight || window.innerHeight),
+        };
+      }
+      setLayoutOverride(null);
+    };
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, []);
@@ -2643,18 +2656,28 @@ export default function App() {
 
   const setTerminalOpen = async (next: boolean) => {
     if (next) {
+      layoutResizeGuardRef.current = true;
       await resizeWindowForTerminal(true);
       await nextPaint();
+      layoutResizeGuardRef.current = false;
       flushSync(() => setOutputPanelOpen(true));
     } else {
+      // 先記住目前呈現的單／雙欄，收端子縮窗時不要被 resize 事件重算回單欄
+      const keepWide = isWide;
       flushSync(() => setOutputPanelOpen(false));
+      layoutResizeGuardRef.current = true;
+      setLayoutOverride(keepWide ? "split" : "single");
       await resizeWindowForTerminal(false);
+      await nextPaint();
+      layoutResizeGuardRef.current = false;
     }
   };
 
   const openOutputPanel = async (id: string) => {
+    layoutResizeGuardRef.current = true;
     await resizeWindowForTerminal(true);
     await nextPaint();
+    layoutResizeGuardRef.current = false;
     flushSync(() => {
       setOutputPanelItemId(id);
       setOutputPanelOpen(true);
