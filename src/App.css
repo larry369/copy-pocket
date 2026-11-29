@@ -1900,8 +1900,10 @@ input:focus-visible {
 
 .mini-capsule {
   display: flex;
+  width: calc(var(--mini-base-width, 100%) - 16px);
   height: 36px;
   flex: none;
+  align-self: flex-start;
   align-items: center;
   gap: 3px;
   padding: 0 10px 0 4px;
@@ -1962,11 +1964,13 @@ input:focus-visible {
 .mini-resize-grip {
   position: absolute;
   top: 4px;
-  right: 0;
-  bottom: 4px;
+  left: calc(var(--mini-base-width, 100%) - 8px);
+  right: auto;
+  bottom: auto;
   z-index: 2;
   display: flex;
   width: 8px;
+  height: 32px;
   align-items: center;
   justify-content: center;
   cursor: ew-resize;
@@ -2059,6 +2063,35 @@ input:focus-visible {
   gap: 6px;
   padding: 0 2px 6px;
   border-bottom: 1px solid var(--border-soft);
+}
+
+/* 迷你下方區塊：指令面板與終端機各自獨立，終端機佔整個右側 */
+.mini-content {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+}
+
+.mini-body {
+  display: flex;
+  flex: 1 1 auto;
+  gap: 6px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.mini-body .mini-panel {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.mini-body.has-output .output-panel {
+  position: relative;
+  width: min(var(--terminal-width, 360px), 65%);
+  min-width: 160px;
+  max-width: 100%;
+  min-height: 0;
 }
 
 .mini-opacity-slider {

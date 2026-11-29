@@ -1150,6 +1150,7 @@ export default function App() {
   const [outputPanelOpen, setOutputPanelOpen] = useState(false);
   const [outputPanelItemId, setOutputPanelItemId] = useState<string | null>(null);
   const appResizeRef = useRef<{ w: number; h: number } | null>(null);
+  const miniTerminalResizeRef = useRef<{ width: number } | null>(null);
   const [terminalWidth, setTerminalWidth] = useState(loadTerminalWidth);
   const terminalWidthRef = useRef(terminalWidth);
   const terminalResizeRef = useRef<{ x: number; width: number } | null>(null);
@@ -1591,10 +1592,22 @@ export default function App() {
     setMiniHover(false);
     setMiniCategoryOpen(false);
     showToast(t.miniModeOn);
+    if (outputPanelOpen) {
+      miniTerminalResizeRef.current = { width: miniWidth };
+      const width = Math.min(MINI_MAX_WIDTH, miniWidth + terminalWidthRef.current);
+      setMiniWidth(width);
+      await setWindowSize(width, MINI_COLLAPSED_SIZE.height);
+      return;
+    }
+    miniTerminalResizeRef.current = null;
     await setWindowSize(miniWidth, MINI_COLLAPSED_SIZE.height);
   };
 
   const exitMiniMode = async () => {
+    if (miniTerminalResizeRef.current) {
+      setMiniWidth(miniTerminalResizeRef.current.width);
+      miniTerminalResizeRef.current = null;
+    }
     setMiniMode(false);
     setMiniHover(false);
     setMiniCategoryOpen(false);
@@ -1612,6 +1625,11 @@ export default function App() {
       await applyWindowBounds(bounds.width, bounds.height, false, bounds);
       normalBoundsRef.current = null;
     }
+  };
+
+  // 迷你模式查看輸出：不離開迷你，在迷你視窗內 hover 指令右側顯示終端機
+  const toggleTerminal = async () => {
+    await setTerminalOpen(!outputPanelOpen);
   };
 
   useEffect(() => {
@@ -1635,11 +1653,21 @@ export default function App() {
   const moveMiniResize = (e: React.PointerEvent<HTMLElement>) => {
     const start = miniResizeRef.current;
     if (!start) return;
+    const terminalOpen = miniTerminalResizeRef.current !== null;
+    const minWidth = terminalOpen
+      ? Math.min(MINI_MAX_WIDTH, MINI_MIN_WIDTH + terminalWidthRef.current)
+      : MINI_MIN_WIDTH;
     const width = Math.min(
       MINI_MAX_WIDTH,
-      Math.max(MINI_MIN_WIDTH, Math.round(start.width + e.clientX - start.x)),
+      Math.max(minWidth, Math.round(start.width + e.clientX - start.x)),
     );
     setMiniWidth(width);
+    // 上方膠囊只跟著原始寬度走，拖曳時同步更新它的基準寬度
+    if (miniTerminalResizeRef.current) {
+      miniTerminalResizeRef.current = {
+        width: Math.max(MINI_MIN_WIDTH, width - terminalWidthRef.current),
+      };
+    }
     void setWindowSize(width, start.height);
   };
 
@@ -2523,7 +2551,26 @@ export default function App() {
   // 終端機不維持視窗原寬、往右加寬一欄；順序重排避免中間擠壓畫面閃一下：
   // 開啟=先加寬視窗再提交版面；關閉=先收起版面再收窄視窗還原。
   const resizeWindowForTerminal = async (open: boolean) => {
-    if (!isTauri() || miniMode) return;
+    if (!isTauri()) return;
+    if (miniMode) {
+      // 迷你模式：終端機是下方區塊的獨立右側欄，往右加寬視窗而不是擠壓指令欄
+      const height = miniPanelOpen ? miniHeight : MINI_COLLAPSED_SIZE.height;
+      if (open) {
+        if (miniTerminalResizeRef.current) return;
+        miniTerminalResizeRef.current = { width: miniWidth };
+        const width = Math.min(MINI_MAX_WIDTH, miniWidth + terminalWidthRef.current);
+        setMiniWidth(width);
+        await setWindowSize(width, height);
+        return;
+      }
+      if (miniTerminalResizeRef.current) {
+        const width = miniTerminalResizeRef.current.width;
+        miniTerminalResizeRef.current = null;
+        setMiniWidth(width);
+        await setWindowSize(width, height);
+      }
+      return;
+    }
     const win = getCurrentWindow();
     try {
       if (open) {
@@ -2589,6 +2636,77 @@ export default function App() {
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId);
     }
+  };
+
+  // 右側終端機面板（主模式 app 層 / 迷你 hover 指令右側共用）
+  const renderOutputPanel = () => {
+    const item = outputPanelItemId ? items.find((entry) => entry.id === outputPanelItemId) : undefined;
+    const result = outputPanelItemId ? runResults[outputPanelItemId] : undefined;
+    const output = result
+      ? [
+          result.stdout,
+          result.stderr ? `[stderr]\n${result.stderr}` : "",
+          result.error ? `[error]\n${result.error}` : "",
+        ]
+          .filter(Boolean)
+          .join("\n")
+      : "";
+    return (
+      <aside className="output-panel" aria-label={t.terminal}>
+        <div
+          className="terminal-resizer"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label={t.terminalResize}
+          onPointerDown={startTerminalResize}
+          onPointerMove={moveTerminalResize}
+          onPointerUp={endTerminalResize}
+          onPointerCancel={endTerminalResize}
+        />
+        <div className="panel-head">
+          <div className="modal-title">{t.terminal}</div>
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={() => void closeOutputPanel()}
+            title={t.cancel}
+            aria-label={t.cancel}
+          >
+            <CloseIcon />
+          </button>
+        </div>
+
+        {item && result ? (
+          <div className="output-panel-body">
+            <div className="output-meta">
+              <span>{item.title || item.command}</span>
+              <span>{t.outputExitCode}: {result.exitCode ?? "-"}</span>
+              <span>{t.outputShell}: {shellLabel(result.shell, t) || "-"}</span>
+            </div>
+            <div className="output-meta">
+              <span>{t.outputCwd}: {result.cwd || "-"}</span>
+            </div>
+            {/* 保留整個指令執行區塊：一個輸出 block；有錯也印在這裡，像終端機（stdout + stderr + error 併成一段，非真交錯） */}
+            <div className="output-section output-section--combined">
+              <div className="form-label">{t.outputStdout}</div>
+              <pre className="output-text">
+                {[result.stdout, result.stderr, result.error].filter(Boolean).join("\n") || "-"}
+              </pre>
+            </div>
+            <div className="modal-actions">
+              <button type="button" className="btn" onClick={() => void copyOutput(output)}>
+                {t.copyOutput}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="empty">
+            <strong>{t.terminal}</strong>
+            <span className="empty-text">{t.runCommand}</span>
+          </div>
+        )}
+      </aside>
+    );
   };
 
   const renderRunControls = (item: CommandItem) => {
@@ -2898,7 +3016,14 @@ export default function App() {
           setMiniCategoryOpen(false);
         }}
       >
-        <div className="mini-shell">
+        <div
+          className="mini-shell"
+          style={
+            {
+              "--mini-base-width": `${miniTerminalResizeRef.current?.width ?? miniWidth}px`,
+            } as React.CSSProperties
+          }
+        >
           <div className="mini-capsule" data-tauri-drag-region onPointerDown={startWindowDrag}>
             <span className="mini-drag" data-tauri-drag-region title={t.moveWindow} />
             <button
@@ -2969,95 +3094,124 @@ export default function App() {
             onPointerCancel={endMiniResize}
           />
           {miniPanelOpen && (
-            <div className="mini-panel">
-              <div className="mini-panel-controls">
-                <input
-                  type="range"
-                  className="opacity-slider mini-opacity-slider"
-                  min={40}
-                  max={100}
-                  step={5}
-                  value={opacity}
-                  onChange={(e) => setOpacity(Number(e.target.value))}
-                  title={`${t.opacity}：${opacity}%`}
-                  aria-label={t.opacity}
-                />
-                <span className="mini-opacity-value">{opacity}%</span>
-              </div>
-              {miniCategoryOpen ? (
-                <div className="mini-menu">
-                  {categories.length === 0 ? (
-                    <div className="mini-empty">{t.noCategories}</div>
-                  ) : (
-                    categories.map((cat) => (
-                      <button
-                        key={cat.name}
-                        type="button"
-                        className={`mini-menu-item${cat.name === activeTab ? " is-active" : ""}`}
-                        onClick={() => {
-                          setActiveTab(cat.name);
-                          setCategoryQuery("");
-                          closeForms();
-                          setMiniCategoryOpen(false);
-                        }}
-                      >
-                        {cat.locked && (
-                          <span className="tab-lock">
-                            <LockIcon locked />
+            <div
+              className={`mini-body${outputPanelOpen ? " has-output" : ""}`}
+              style={{ "--terminal-width": `${terminalWidth}px` } as React.CSSProperties}
+            >
+              <div className="mini-panel">
+                <div className="mini-panel-controls">
+                  <input
+                    type="range"
+                    className="opacity-slider mini-opacity-slider"
+                    min={40}
+                    max={100}
+                    step={5}
+                    value={opacity}
+                    onChange={(e) => setOpacity(Number(e.target.value))}
+                    title={`${t.opacity}：${opacity}%`}
+                    aria-label={t.opacity}
+                  />
+                  <span className="mini-opacity-value">{opacity}%</span>
+                  <button
+                    type="button"
+                    className={`icon-btn mini-btn mini-titles-btn${cmdTitlesVisible ? " is-active" : ""}`}
+                    onClick={() => setCmdTitlesVisible((prev) => !prev)}
+                    title={cmdTitlesVisible ? undefined : t.commandTitle}
+                    aria-label={t.commandTitle}
+                    aria-pressed={cmdTitlesVisible}
+                  >
+                    <EyeIcon hidden={!cmdTitlesVisible} />
+                  </button>
+                  <button
+                    type="button"
+                    className={`icon-btn mini-btn mini-output-btn${outputPanelOpen ? " is-active" : ""}`}
+                    onClick={() => void toggleTerminal()}
+                    title={t.viewOutput}
+                    aria-label={t.viewOutput}
+                    aria-pressed={outputPanelOpen}
+                  >
+                    <OutputIcon />
+                  </button>
+                </div>
+                <div className="mini-content">
+                {miniCategoryOpen ? (
+                  <div className="mini-menu">
+                    {categories.length === 0 ? (
+                      <div className="mini-empty">{t.noCategories}</div>
+                    ) : (
+                      categories.map((cat) => (
+                        <button
+                          key={cat.name}
+                          type="button"
+                          className={`mini-menu-item${cat.name === activeTab ? " is-active" : ""}`}
+                          onClick={() => {
+                            setActiveTab(cat.name);
+                            setCategoryQuery("");
+                            closeForms();
+                            setMiniCategoryOpen(false);
+                          }}
+                        >
+                          {cat.locked && (
+                            <span className="tab-lock">
+                              <LockIcon locked />
+                            </span>
+                          )}
+                          <span className="mini-menu-name">{cat.name}</span>
+                          <span className="mini-menu-count">
+                            {categoryCounts.get(cat.name) ?? 0}
                           </span>
-                        )}
-                        <span className="mini-menu-name">{cat.name}</span>
-                        <span className="mini-menu-count">
-                          {categoryCounts.get(cat.name) ?? 0}
-                        </span>
-                      </button>
-                    ))
-                  )}
+                        </button>
+                      ))
+                    )}
+                  </div>
+                ) : miniItems.length === 0 ? (
+                  <div className="mini-empty">
+                    {fmt(t.noCommandsIn, { name: activeTab })}
+                  </div>
+                ) : (
+                  <>
+                    {miniUngroupedItems.length > 0 && (
+                      <div className="mini-group-section">
+                        <button
+                          type="button"
+                          className="mini-group-label"
+                          onClick={() => setUngroupedCollapsed((prev) => !prev)}
+                          title={t.ungrouped}
+                        >
+                          <span className="mini-group-caret" aria-hidden="true">
+                            {ungroupedCollapsed ? "▸" : "▾"}
+                          </span>
+                          <span className="mini-group-name">{t.ungrouped}</span>
+                          <span className="mini-group-count">
+                            {miniUngroupedItems.length}
+                          </span>
+                        </button>
+                        {!ungroupedCollapsed && miniUngroupedItems.map(renderMiniRow)}
+                      </div>
+                    )}
+                    {miniGroupSections.map(({ group, items: sectionItems }) => (
+                      <div className="mini-group-section" key={group.id}>
+                        <button
+                          type="button"
+                          className="mini-group-label"
+                          onClick={() => toggleGroupCollapse(group.id)}
+                          title={group.name}
+                        >
+                          <span className="mini-group-caret" aria-hidden="true">
+                            {group.collapsed ? "▸" : "▾"}
+                          </span>
+                          <span className="mini-group-name">{group.name}</span>
+                          <span className="mini-group-count">{sectionItems.length}</span>
+                        </button>
+                        {!group.collapsed && sectionItems.map(renderMiniRow)}
+                      </div>
+                    ))}
+                  </>
+                )}
                 </div>
-              ) : miniItems.length === 0 ? (
-                <div className="mini-empty">
-                  {fmt(t.noCommandsIn, { name: activeTab })}
-                </div>
-              ) : (
-                <>
-                  {miniUngroupedItems.length > 0 && (
-                    <div className="mini-group-section">
-                      <button
-                        type="button"
-                        className="mini-group-label"
-                        onClick={() => setUngroupedCollapsed((prev) => !prev)}
-                        title={t.ungrouped}
-                      >
-                        <span className="mini-group-caret" aria-hidden="true">
-                          {ungroupedCollapsed ? "▸" : "▾"}
-                        </span>
-                        <span className="mini-group-name">{t.ungrouped}</span>
-                        <span className="mini-group-count">
-                          {miniUngroupedItems.length}
-                        </span>
-                      </button>
-                      {!ungroupedCollapsed && miniUngroupedItems.map(renderMiniRow)}
-                    </div>
-                  )}
-                  {miniGroupSections.map(({ group, items: sectionItems }) => (
-                    <div className="mini-group-section" key={group.id}>
-                      <button
-                        type="button"
-                        className="mini-group-label"
-                        onClick={() => toggleGroupCollapse(group.id)}
-                        title={group.name}
-                      >
-                        <span className="mini-group-caret" aria-hidden="true">
-                          {group.collapsed ? "▸" : "▾"}
-                        </span>
-                        <span className="mini-group-name">{group.name}</span>
-                        <span className="mini-group-count">{sectionItems.length}</span>
-                      </button>
-                      {!group.collapsed && sectionItems.map(renderMiniRow)}
-                    </div>
-                  ))}
-                </>
-              )}
+              </div>
+              {/* 終端機是下方區塊的獨立右欄，不在 mini-panel 內分割 */}
+              {outputPanelOpen && renderOutputPanel()}
             </div>
           )}
           {miniPanelOpen && (
@@ -3953,75 +4107,7 @@ export default function App() {
       </main>
       </div>
 
-      {outputPanelOpen && (() => {
-        const item = outputPanelItemId ? items.find((entry) => entry.id === outputPanelItemId) : undefined;
-        const result = outputPanelItemId ? runResults[outputPanelItemId] : undefined;
-        const output = result
-          ? [
-              result.stdout,
-              result.stderr ? `[stderr]\n${result.stderr}` : "",
-              result.error ? `[error]\n${result.error}` : "",
-            ]
-              .filter(Boolean)
-              .join("\n")
-          : "";
-        return (
-          <aside className="output-panel" aria-label={t.terminal}>
-            <div
-              className="terminal-resizer"
-              role="separator"
-              aria-orientation="vertical"
-              aria-label={t.terminalResize}
-              onPointerDown={startTerminalResize}
-              onPointerMove={moveTerminalResize}
-              onPointerUp={endTerminalResize}
-              onPointerCancel={endTerminalResize}
-            />
-            <div className="panel-head">
-              <div className="modal-title">{t.terminal}</div>
-              <button
-                type="button"
-                className="icon-btn"
-                onClick={() => void closeOutputPanel()}
-                title={t.cancel}
-                aria-label={t.cancel}
-              >
-                <CloseIcon />
-              </button>
-            </div>
-
-            {item && result ? (
-              <div className="output-panel-body">
-                <div className="output-meta">
-                  <span>{item.title || item.command}</span>
-                  <span>{t.outputExitCode}: {result.exitCode ?? "-"}</span>
-                  <span>{t.outputShell}: {shellLabel(result.shell, t) || "-"}</span>
-                </div>
-                <div className="output-meta">
-                  <span>{t.outputCwd}: {result.cwd || "-"}</span>
-                </div>
-                {/* 保留整個指令執行區塊：一個輸出 block；有錯也印在這裡，像終端機（stdout + stderr + error 併成一段，非真交錯） */}
-                <div className="output-section output-section--combined">
-                  <div className="form-label">{t.outputStdout}</div>
-                  <pre className="output-text">
-                    {[result.stdout, result.stderr, result.error].filter(Boolean).join("\n") || "-"}
-                  </pre>
-                </div>
-                <div className="modal-actions">
-                  <button type="button" className="btn" onClick={() => void copyOutput(output)}>
-                    {t.copyOutput}
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div className="empty">
-                <strong>{t.terminal}</strong>
-                <span className="empty-text">{t.runCommand}</span>
-              </div>
-            )}
-          </aside>
-        );
-      })()}
+      {outputPanelOpen && renderOutputPanel()}
 
       <footer className="statusbar">
         <span className="brand" aria-label="copy-pocket">
