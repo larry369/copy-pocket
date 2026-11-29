@@ -138,6 +138,7 @@ const STORAGE_CATEGORIES_COLLAPSED_KEY = "command_pocket_categories_collapsed_v1
 const STORAGE_CMD_TITLES_KEY = "command_pocket_cmd_titles_v1";
 const STORAGE_MINI_WIDTH_KEY = "command_pocket_mini_width_v1";
 const STORAGE_MINI_HEIGHT_KEY = "command_pocket_mini_height_v1";
+const STORAGE_MINI_PANEL_PINNED_KEY = "command_pocket_mini_panel_pinned_v1";
 const GROUP_DND_TYPE = "application/x-command-pocket-group";
 const MINI_MIN_WIDTH = 220;
 const MINI_MAX_WIDTH = 900;
@@ -408,6 +409,14 @@ function loadCmdTitles(): boolean {
   }
 }
 
+function loadMiniPanelPinned(): boolean {
+  try {
+    return localStorage.getItem(STORAGE_MINI_PANEL_PINNED_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
 function loadMiniWidth(): number {
   try {
     const raw = localStorage.getItem(STORAGE_MINI_WIDTH_KEY);
@@ -468,6 +477,10 @@ const zhTW = {
   moveWindow: "拖曳移動視窗",
   resizeMiniWidth: "拖曳調整迷你視窗寬度",
   resizeMiniHeight: "拖曳調整迷你指令面板高度",
+  pinPanel: "固定指令面板",
+  unpinPanel: "取消固定指令面板",
+  panelPinned: "已固定指令面板",
+  panelUnpinned: "已取消固定指令面板",
   theme: "主題",
   dark: "深色",
   light: "淺色",
@@ -640,6 +653,10 @@ const en: Strings = {
   moveWindow: "Drag to move window",
   resizeMiniWidth: "Drag to resize mini window",
   resizeMiniHeight: "Drag to resize mini command panel height",
+  pinPanel: "Keep command panel open",
+  unpinPanel: "Unpin command panel",
+  panelPinned: "Command panel pinned open",
+  panelUnpinned: "Command panel unpinned",
   theme: "Theme",
   dark: "Dark",
   light: "Light",
@@ -1111,7 +1128,8 @@ export default function App() {
   const [miniHeight, setMiniHeight] = useState(loadMiniHeight);
   const [miniHover, setMiniHover] = useState(false);
   const [miniCategoryOpen, setMiniCategoryOpen] = useState(false);
-  const miniPanelOpen = miniHover || miniCategoryOpen;
+  const [miniPanelPinned, setMiniPanelPinned] = useState(loadMiniPanelPinned);
+  const miniPanelOpen = miniHover || miniCategoryOpen || miniPanelPinned;
   const isWide = layoutOverride === null ? isWideViewport : layoutOverride === "split";
   const t = I18N[lang];
   const [showGroupAdd, setShowGroupAdd] = useState(false);
@@ -1455,6 +1473,12 @@ export default function App() {
   }, [miniHeight]);
 
   useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_MINI_PANEL_PINNED_KEY, miniPanelPinned ? "1" : "0");
+    } catch {}
+  }, [miniPanelPinned]);
+
+  useEffect(() => {
     const query = window.matchMedia("(min-width: 900px)");
     const onChange = (e: MediaQueryListEvent) => setIsWideViewport(e.matches);
     setIsWideViewport(query.matches);
@@ -1605,6 +1629,7 @@ export default function App() {
     setMiniHover(false);
     setMiniCategoryOpen(false);
     showToast(t.miniModeOn);
+    const height = miniPanelPinned ? miniHeight : MINI_COLLAPSED_SIZE.height;
     if (outputPanelOpen) {
       miniTerminalResizeRef.current = { width: miniWidth };
       const width = Math.min(
@@ -1612,11 +1637,11 @@ export default function App() {
         miniWidth + terminalWidthRef.current + MINI_TERMINAL_GAP,
       );
       setMiniWidth(width);
-      await setWindowSize(width, MINI_COLLAPSED_SIZE.height);
+      await setWindowSize(width, height);
       return;
     }
     miniTerminalResizeRef.current = null;
-    await setWindowSize(miniWidth, MINI_COLLAPSED_SIZE.height);
+    await setWindowSize(miniWidth, height);
   };
 
   const exitMiniMode = async () => {
@@ -3036,7 +3061,7 @@ export default function App() {
         className={`mini-root${miniPanelOpen ? " is-expanded" : ""}`}
         onMouseEnter={() => setMiniHover(true)}
         onMouseLeave={() => {
-          if (miniResizingRef.current) return;
+          if (miniResizingRef.current || miniPanelPinned) return;
           setMiniHover(false);
           setMiniCategoryOpen(false);
         }}
@@ -3147,6 +3172,20 @@ export default function App() {
                     aria-pressed={cmdTitlesVisible}
                   >
                     <EyeIcon hidden={!cmdTitlesVisible} />
+                  </button>
+                  <button
+                    type="button"
+                    className={`icon-btn mini-btn mini-pin-panel-btn${miniPanelPinned ? " is-pinned" : ""}`}
+                    onClick={() => {
+                      const next = !miniPanelPinned;
+                      setMiniPanelPinned(next);
+                      showToast(next ? t.panelPinned : t.panelUnpinned);
+                    }}
+                    title={miniPanelPinned ? t.unpinPanel : t.pinPanel}
+                    aria-label={miniPanelPinned ? t.unpinPanel : t.pinPanel}
+                    aria-pressed={miniPanelPinned}
+                  >
+                    <PinIcon />
                   </button>
                   <button
                     type="button"

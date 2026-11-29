@@ -2163,30 +2163,11 @@ input:focus-visible {
   flex-direction: column;
 }
 
+/* 迷你模式的綠色執行鍵等功能列預設就顯示，不用等 hover 或開眼睛 */
 .mini-row-actions {
   position: absolute;
   top: 4px;
   right: 4px;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.16s;
-}
-
-.mini-row-wrap:hover .mini-row-actions,
-.mini-row-wrap:focus-within .mini-row-actions {
-  opacity: 1;
-  pointer-events: auto;
-}
-
-@media (hover: none) {
-  .mini-row-actions {
-    opacity: 1;
-    pointer-events: auto;
-  }
-}
-
-/* 眼睛開啟（顯示標題）時，mini 功能列也一起一直顯示 */
-.mini-row-wrap:not(:has(.mini-row.hide-mini-title)) .mini-row-actions {
   opacity: 1;
   pointer-events: auto;
 }
