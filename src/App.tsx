@@ -143,6 +143,7 @@ const MINI_MIN_WIDTH = 220;
 const MINI_MAX_WIDTH = 900;
 const MINI_MIN_HEIGHT = 240;
 const MINI_MAX_HEIGHT = 1200;
+const MINI_TERMINAL_GAP = 6;
 const MAIN_MIN_SIZE = { width: 460, height: 480 };
 const TERMINAL_PANEL_WIDTH = 420;
 const TERMINAL_MIN_WIDTH = 240;
@@ -1166,6 +1167,7 @@ export default function App() {
   const tabsRef = useRef<HTMLElement | null>(null);
   const listRef = useRef<HTMLElement | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const opacityTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const codePanRef = useRef<{ x: number; scrollLeft: number; moved: boolean } | null>(null);
   const suppressCodeClickRef = useRef(false);
   const collapseWidthRef = useRef<number | null>(null);
@@ -1411,7 +1413,18 @@ export default function App() {
       localStorage.setItem(STORAGE_OPACITY_KEY, String(opacity));
     } catch {}
     if (!isTauri()) return;
-    void invoke("set_window_opacity", { value: opacity / 100 }).catch(() => {});
+    // 拖曳滑桿時不要每一步都呼叫 Windows SetLayeredWindowAttributes，否則會閃一下
+    if (opacityTimerRef.current) clearTimeout(opacityTimerRef.current);
+    opacityTimerRef.current = setTimeout(() => {
+      opacityTimerRef.current = null;
+      void invoke("set_window_opacity", { value: opacity / 100 }).catch(() => {});
+    }, 90);
+    return () => {
+      if (opacityTimerRef.current) {
+        clearTimeout(opacityTimerRef.current);
+        opacityTimerRef.current = null;
+      }
+    };
   }, [opacity]);
 
   useEffect(() => {
@@ -1594,7 +1607,10 @@ export default function App() {
     showToast(t.miniModeOn);
     if (outputPanelOpen) {
       miniTerminalResizeRef.current = { width: miniWidth };
-      const width = Math.min(MINI_MAX_WIDTH, miniWidth + terminalWidthRef.current);
+      const width = Math.min(
+        MINI_MAX_WIDTH,
+        miniWidth + terminalWidthRef.current + MINI_TERMINAL_GAP,
+      );
       setMiniWidth(width);
       await setWindowSize(width, MINI_COLLAPSED_SIZE.height);
       return;
@@ -1655,7 +1671,10 @@ export default function App() {
     if (!start) return;
     const terminalOpen = miniTerminalResizeRef.current !== null;
     const minWidth = terminalOpen
-      ? Math.min(MINI_MAX_WIDTH, MINI_MIN_WIDTH + terminalWidthRef.current)
+      ? Math.min(
+          MINI_MAX_WIDTH,
+          MINI_MIN_WIDTH + terminalWidthRef.current + MINI_TERMINAL_GAP,
+        )
       : MINI_MIN_WIDTH;
     const width = Math.min(
       MINI_MAX_WIDTH,
@@ -1665,7 +1684,10 @@ export default function App() {
     // 上方膠囊只跟著原始寬度走，拖曳時同步更新它的基準寬度
     if (miniTerminalResizeRef.current) {
       miniTerminalResizeRef.current = {
-        width: Math.max(MINI_MIN_WIDTH, width - terminalWidthRef.current),
+        width: Math.max(
+          MINI_MIN_WIDTH,
+          width - terminalWidthRef.current - MINI_TERMINAL_GAP,
+        ),
       };
     }
     void setWindowSize(width, start.height);
@@ -2558,7 +2580,10 @@ export default function App() {
       if (open) {
         if (miniTerminalResizeRef.current) return;
         miniTerminalResizeRef.current = { width: miniWidth };
-        const width = Math.min(MINI_MAX_WIDTH, miniWidth + terminalWidthRef.current);
+        const width = Math.min(
+          MINI_MAX_WIDTH,
+          miniWidth + terminalWidthRef.current + MINI_TERMINAL_GAP,
+        );
         setMiniWidth(width);
         await setWindowSize(width, height);
         return;
@@ -3021,6 +3046,7 @@ export default function App() {
           style={
             {
               "--mini-base-width": `${miniTerminalResizeRef.current?.width ?? miniWidth}px`,
+              "--mini-body-gap": `${MINI_TERMINAL_GAP}px`,
             } as React.CSSProperties
           }
         >

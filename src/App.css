@@ -2076,7 +2076,7 @@ input:focus-visible {
 .mini-body {
   display: flex;
   flex: 1 1 auto;
-  gap: 6px;
+  gap: var(--mini-body-gap, 6px);
   min-width: 0;
   min-height: 0;
 }
@@ -2101,8 +2101,11 @@ input:focus-visible {
 
 .mini-opacity-value {
   flex: none;
+  min-width: 30px;
   color: var(--muted);
   font-size: calc(10px * var(--font-scale));
+  font-variant-numeric: tabular-nums;
+  text-align: right;
 }
 
 .mini-group-section {
