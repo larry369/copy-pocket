@@ -1102,7 +1102,8 @@ input:focus-visible {
 }
 
 .group-header:hover .group-actions,
-.group-header:focus-within .group-actions {
+.group-header:focus-within .group-actions,
+.group-actions.is-open {
   opacity: 1;
   pointer-events: auto;
 }
@@ -1558,6 +1559,55 @@ input:focus-visible {
   border-radius: 9px;
   background: var(--panel);
   overflow: hidden;
+  animation: output-panel-in 0.18s ease-out;
+}
+
+@keyframes output-panel-in {
+  from {
+    opacity: 0;
+    transform: translateX(10px);
+  }
+}
+
+.output-panel-heading {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.output-panel-caption,
+.output-history-label {
+  color: var(--muted);
+  font-size: calc(10px * var(--font-scale));
+}
+
+.output-history {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+}
+
+.output-history-label {
+  flex: none;
+}
+
+.output-history-select {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel-input);
+  color: var(--text);
+  font-size: calc(11px * var(--font-scale));
+}
+
+.output-history-select:focus {
+  border-color: var(--accent);
+  outline: none;
 }
 
 /* 終端機在 app 右側獨立一欄：不疊在分類/指令上，內容區自動讓出空間 */
@@ -1589,7 +1639,7 @@ input:focus-visible {
   left: 3px;
   width: 2px;
   border-radius: 2px;
-  background: transparent;
+  background: var(--border-soft);
   transition: background 0.15s;
 }
 

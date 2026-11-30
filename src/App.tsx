@@ -563,6 +563,7 @@ const zhTW = {
   deleteGroup: "刪除群組",
   deleteGroupItem: "刪除群組 {name}",
   renameGroup: "重新命名群組",
+  editGroup: "編輯群組",
   editGroupDefaults: "編輯群組執行設定",
   groupDeleted: "群組已刪除，指令已回到未分組",
   collapseGroup: "收合群組",
@@ -627,6 +628,7 @@ const zhTW = {
   commandStopped: "指令已停止",
   viewOutput: "查看輸出",
   outputTitle: "執行輸出",
+  outputHistory: "最近輸出",
   terminal: "終端機",
   terminalResize: "拖曳調整終端機寬度",
   outputExitCode: "結束碼",
@@ -742,6 +744,7 @@ const en: Strings = {
   deleteGroup: "Delete group",
   deleteGroupItem: 'Delete group "{name}"',
   renameGroup: "Rename group",
+  editGroup: "Edit group",
   editGroupDefaults: "Edit group run settings",
   groupDeleted: "Group deleted; commands moved to Ungrouped",
   collapseGroup: "Collapse group",
@@ -807,6 +810,7 @@ const en: Strings = {
   commandStopped: "Command stopped",
   viewOutput: "View output",
   outputTitle: "Execution output",
+  outputHistory: "Recent output",
   terminal: "Terminal",
   terminalResize: "Drag to resize terminal width",
   outputExitCode: "Exit code",
@@ -1151,8 +1155,8 @@ export default function App() {
   const [groupDefaultCwdInput, setGroupDefaultCwdInput] = useState("");
   const [groupDefaultShell, setGroupDefaultShell] = useState<Shell | undefined>();
   const [groupError, setGroupError] = useState("");
-  const [renamingGroupId, setRenamingGroupId] = useState<string | null>(null);
-  const [editingGroupDefaultsId, setEditingGroupDefaultsId] = useState<string | null>(null);
+  const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
+  const [groupMenuId, setGroupMenuId] = useState<string | null>(null);
   const [renameInput, setRenameInput] = useState("");
   const [ungroupedCollapsed, setUngroupedCollapsed] = useState(false);
   const [cmdForm, setCmdForm] = useState<CmdForm | null>(null);
@@ -1383,16 +1387,16 @@ export default function App() {
       if (e.key === "Escape") {
         if (menuOpen) {
           setMenuOpen(false);
+        } else if (groupMenuId) {
+          setGroupMenuId(null);
         } else if (cmdMenuId) {
           setCmdMenuId(null);
         } else if (confirmDialog) {
           setConfirmDialog(null);
-        } else if (renamingGroupId) {
-          setRenamingGroupId(null);
         } else if (outputPanelOpen) {
           void closeOutputPanel();
-        } else if (editingGroupDefaultsId) {
-          setEditingGroupDefaultsId(null);
+        } else if (editingGroupId) {
+          setEditingGroupId(null);
         } else if (catPanel !== "none" || showGroupAdd || cmdForm) {
           closeForms();
         } else if (document.activeElement === searchRef.current) {
@@ -1416,11 +1420,11 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
     menuOpen,
+    groupMenuId,
     cmdMenuId,
     confirmDialog,
-    renamingGroupId,
     outputPanelOpen,
-    editingGroupDefaultsId,
+    editingGroupId,
     catPanel,
     showGroupAdd,
     cmdForm,
@@ -1565,6 +1569,17 @@ export default function App() {
     window.addEventListener("pointerdown", onPointerDown);
     return () => window.removeEventListener("pointerdown", onPointerDown);
   }, [cmdMenuId]);
+
+  useEffect(() => {
+    if (!groupMenuId) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (!(e.target instanceof Element) || !e.target.closest(".group-more")) {
+        setGroupMenuId(null);
+      }
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    return () => window.removeEventListener("pointerdown", onPointerDown);
+  }, [groupMenuId]);
 
   const showToast = (message: string) => {
     setToast(message);
@@ -1712,11 +1727,6 @@ export default function App() {
     }
   };
 
-  // 迷你模式查看輸出：不離開迷你，在迷你視窗內 hover 指令右側顯示終端機
-  const toggleTerminal = async () => {
-    await setTerminalOpen(!outputPanelOpen);
-  };
-
   useEffect(() => {
     if (!miniMode) return;
     const height = miniPanelOpen ? miniHeight : MINI_COLLAPSED_SIZE.height;
@@ -1838,8 +1848,9 @@ export default function App() {
     setGroupNameInput("");
     setGroupDefaultCwdInput("");
     setGroupDefaultShell(undefined);
-    setRenamingGroupId(null);
-    setEditingGroupDefaultsId(null);
+    setEditingGroupId(null);
+    setGroupMenuId(null);
+    setCmdMenuId(null);
     setRenameInput("");
     setDraggingCat(null);
     setDropCat(null);
@@ -2051,52 +2062,24 @@ export default function App() {
     showToast(t.groupAdded);
   };
 
-  const startRenameGroup = (group: GroupItem) => {
+  const startEditGroup = (group: GroupItem) => {
     closeForms();
-    setRenamingGroupId(group.id);
+    setEditingGroupId(group.id);
     setRenameInput(group.name);
-  };
-
-  const startEditGroupDefaults = (group: GroupItem) => {
-    closeForms();
-    setEditingGroupDefaultsId(group.id);
     setGroupDefaultCwdInput(group.defaultCwd ?? "");
     setGroupDefaultShell(group.defaultShell);
   };
 
-  const saveGroupDefaults = () => {
-    const target = groups.find((g) => g.id === editingGroupDefaultsId);
+  const saveGroupEdit = () => {
+    const target = groups.find((g) => g.id === editingGroupId);
     if (!target) {
-      setEditingGroupDefaultsId(null);
-      return;
-    }
-    setGroups((prev) =>
-      prev.map((g) =>
-        g.id === target.id
-          ? {
-              ...g,
-              defaultCwd: groupDefaultCwdInput.trim() || undefined,
-              defaultShell: groupDefaultShell,
-            }
-          : g,
-      ),
-    );
-    setEditingGroupDefaultsId(null);
-    setGroupDefaultCwdInput("");
-    setGroupDefaultShell(undefined);
-    showToast(t.groupUpdated);
-  };
-
-  const saveRenameGroup = () => {
-    const target = groups.find((g) => g.id === renamingGroupId);
-    if (!target) {
-      setRenamingGroupId(null);
+      setEditingGroupId(null);
       return;
     }
 
     const trimmed = renameInput.trim();
     if (!trimmed) {
-      setRenamingGroupId(null);
+      setEditingGroupId(null);
       return;
     }
 
@@ -2113,10 +2096,21 @@ export default function App() {
     }
 
     setGroups((prev) =>
-      prev.map((g) => (g.id === target.id ? { ...g, name: trimmed } : g)),
+      prev.map((g) =>
+        g.id === target.id
+          ? {
+              ...g,
+              name: trimmed,
+              defaultCwd: groupDefaultCwdInput.trim() || undefined,
+              defaultShell: groupDefaultShell,
+            }
+          : g,
+      ),
     );
-    setRenamingGroupId(null);
-    showToast(t.groupRenamed);
+    setEditingGroupId(null);
+    setGroupDefaultCwdInput("");
+    setGroupDefaultShell(undefined);
+    showToast(t.groupUpdated);
   };
 
   const toggleGroupCollapse = (id: string) => {
@@ -2764,6 +2758,23 @@ export default function App() {
     await setTerminalOpen(false);
   };
 
+  const outputHistory = Object.entries(runResults)
+    .filter(([id, result]) => result.startedAt !== undefined && items.some((item) => item.id === id))
+    .sort((a, b) => (b[1].startedAt ?? 0) - (a[1].startedAt ?? 0));
+  const latestOutputId = outputHistory[0]?.[0] ?? null;
+
+  const toggleOutputPanel = async () => {
+    if (outputPanelOpen) {
+      await closeOutputPanel();
+      return;
+    }
+    if (latestOutputId) {
+      await openOutputPanel(latestOutputId);
+      return;
+    }
+    await setTerminalOpen(true);
+  };
+
   // 左側拖曳把手：自由拉寬/縮窄終端機欄（不遮擋、不擋主區），寬度會記住
   const startTerminalResize = (e: React.PointerEvent<HTMLElement>) => {
     e.preventDefault();
@@ -2814,7 +2825,7 @@ export default function App() {
       ? Math.max(0, Math.floor((now - result.startedAt) / 1000))
       : 0;
     return (
-      <aside className="output-panel" aria-label={t.terminal}>
+      <aside className="output-panel" aria-label={t.outputTitle}>
         <div
           className="terminal-resizer"
           role="separator"
@@ -2826,7 +2837,10 @@ export default function App() {
           onPointerCancel={endTerminalResize}
         />
         <div className="panel-head">
-          <div className="modal-title">{t.terminal}</div>
+          <div className="output-panel-heading">
+            <div className="modal-title">{item?.title || item?.command || t.outputTitle}</div>
+            <div className="output-panel-caption">{t.outputTitle}</div>
+          </div>
           <button
             type="button"
             className="icon-btn"
@@ -2840,8 +2854,29 @@ export default function App() {
 
         {item && result ? (
           <div className="output-panel-body">
+            {outputHistory.length > 1 && (
+              <label className="output-history">
+                <span className="output-history-label">{t.outputHistory}</span>
+                <select
+                  className="output-history-select"
+                  value={outputPanelItemId ?? ""}
+                  onChange={(e) => setOutputPanelItemId(e.target.value)}
+                >
+                  {outputHistory.map(([id, entry]) => {
+                    const entryItem = items.find((entryItem) => entryItem.id === id);
+                    return (
+                      <option key={id} value={id}>
+                        {entryItem?.title || entryItem?.command || id}
+                        {entry.startedAt
+                          ? ` · ${new Date(entry.startedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
+                          : ""}
+                      </option>
+                    );
+                  })}
+                </select>
+              </label>
+            )}
             <div className="output-meta">
-              <span>{item.title || item.command}</span>
               <span>{t.outputExitCode}: {result.exitCode ?? "-"}</span>
               <span>{t.outputShell}: {shellLabel(result.shell, t) || "-"}</span>
             </div>
@@ -2881,7 +2916,7 @@ export default function App() {
           </div>
         ) : (
           <div className="empty">
-            <strong>{t.terminal}</strong>
+            <strong>{t.outputTitle}</strong>
             <span className="empty-text">{t.runCommand}</span>
           </div>
         )}
@@ -3150,7 +3185,11 @@ export default function App() {
           {title}
         </button>
         <span className="tab-count">{sectionItems.length}</span>
-        {extra && <div className="group-actions">{extra}</div>}
+        {extra && (
+          <div className={`group-actions${groupMenuId === group?.id ? " is-open" : ""}`}>
+            {extra}
+          </div>
+        )}
       </header>
       {expanded && (
         <div className="group-items">
@@ -3333,7 +3372,7 @@ export default function App() {
                   <button
                     type="button"
                     className={`icon-btn mini-btn mini-output-btn${outputPanelOpen ? " is-active" : ""}`}
-                    onClick={() => void toggleTerminal()}
+                    onClick={() => void toggleOutputPanel()}
                     title={t.viewOutput}
                     aria-label={t.viewOutput}
                     aria-pressed={outputPanelOpen}
@@ -3970,7 +4009,7 @@ export default function App() {
         <button
           type="button"
           className={`action-btn list-actions-output${outputPanelOpen ? " is-active" : ""}`}
-          onClick={() => void (outputPanelOpen ? closeOutputPanel() : setTerminalOpen(true))}
+          onClick={() => void toggleOutputPanel()}
           title={t.viewOutput}
           aria-label={t.viewOutput}
           aria-pressed={outputPanelOpen}
@@ -4156,26 +4195,36 @@ export default function App() {
         </form>
       )}
 
-      {editingGroupDefaultsId && (
+      {editingGroupId && (
         <form
           className="panel"
           onSubmit={(e) => {
             e.preventDefault();
-            saveGroupDefaults();
+            saveGroupEdit();
           }}
         >
           <div className="panel-head">
-            <div className="panel-title">{t.editGroupDefaults}</div>
+            <div className="panel-title">{t.editGroup}</div>
             <button
               type="button"
               className="icon-btn"
-              onClick={() => setEditingGroupDefaultsId(null)}
+              onClick={() => setEditingGroupId(null)}
               title={t.cancel}
               aria-label={t.cancel}
             >
               <CloseIcon />
             </button>
           </div>
+          <label className="form-label">{t.groupName}</label>
+          <input
+            autoFocus
+            type="text"
+            className="field"
+            placeholder={t.groupName}
+            value={renameInput}
+            onChange={(e) => setRenameInput(e.target.value)}
+            aria-label={t.groupName}
+          />
           <label className="form-label">{t.defaultCwd}</label>
           <FolderField
             value={groupDefaultCwdInput}
@@ -4195,43 +4244,6 @@ export default function App() {
           <div className="form-actions">
             <button type="submit" className="btn btn--primary">
               {t.save}
-            </button>
-          </div>
-        </form>
-      )}
-
-      {renamingGroupId && (
-        <form
-          className="panel"
-          onSubmit={(e) => {
-            e.preventDefault();
-            saveRenameGroup();
-          }}
-        >
-          <div className="panel-head">
-            <div className="panel-title">{t.renameGroup}</div>
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={() => setRenamingGroupId(null)}
-              title={t.cancelRename}
-              aria-label={t.cancelRename}
-            >
-              <CloseIcon />
-            </button>
-          </div>
-          <input
-            autoFocus
-            type="text"
-            className="field"
-            placeholder={t.groupNewName}
-            value={renameInput}
-            onChange={(e) => setRenameInput(e.target.value)}
-            aria-label={t.groupNewName}
-          />
-          <div className="form-actions">
-            <button type="submit" className="btn btn--primary">
-              {t.saveName}
             </button>
           </div>
         </form>
@@ -4279,33 +4291,55 @@ export default function App() {
                   >
                     <PlusIcon />
                   </button>
-                  <button
-                    type="button"
-                    className={`icon-btn${renamingGroupId === group.id ? " is-active" : ""}`}
-                    onClick={() => startRenameGroup(group)}
-                    title={t.renameGroup}
-                    aria-label={fmt(t.renameItem, { name: group.name })}
-                  >
-                    <EditIcon />
-                  </button>
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    onClick={() => startEditGroupDefaults(group)}
-                    title={t.editGroupDefaults}
-                    aria-label={t.editGroupDefaults}
-                  >
-                    ⚙
-                  </button>
-                  <button
-                    type="button"
-                    className="icon-btn icon-btn--danger"
-                    onClick={() => requestDeleteGroup(group)}
-                    title={t.deleteGroup}
-                    aria-label={fmt(t.deleteGroupItem, { name: group.name })}
-                  >
-                    <TrashIcon />
-                  </button>
+                  <div className="cmd-more group-more">
+                    <button
+                      type="button"
+                      className={`icon-btn cmd-more-btn${groupMenuId === group.id ? " is-active" : ""}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setCmdMenuId(null);
+                        setGroupMenuId((prev) => (prev === group.id ? null : group.id));
+                      }}
+                      title={t.moreActions}
+                      aria-label={t.moreActions}
+                      aria-haspopup="menu"
+                      aria-expanded={groupMenuId === group.id}
+                    >
+                      ⋮
+                    </button>
+                    {groupMenuId === group.id && (
+                      <div className="cmd-more-menu" role="menu">
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="cmd-more-item"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setGroupMenuId(null);
+                            startEditGroup(group);
+                          }}
+                          title={t.edit}
+                        >
+                          <EditIcon />
+                          <span>{t.edit}</span>
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="cmd-more-item cmd-more-item--danger"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setGroupMenuId(null);
+                            requestDeleteGroup(group);
+                          }}
+                          title={t.deleteGroup}
+                        >
+                          <TrashIcon />
+                          <span>{t.deleteGroup}</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 </>,
                 group,
               );
