@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read};
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -10,6 +10,7 @@ use tauri::State;
 #[derive(Default, Clone)]
 pub struct ProcessRegistry {
     children: Arc<Mutex<HashMap<String, Child>>>,
+    stopped: Arc<Mutex<HashSet<String>>>,
 }
 
 #[derive(serde::Serialize, Clone)]
@@ -152,6 +153,27 @@ fn configure_command(command: &mut Command) {
     let _ = command;
 }
 
+fn kill_process_tree(child: &mut Child) {
+    #[cfg(windows)]
+    {
+        let pid = child.id();
+        let mut tk = Command::new("taskkill");
+        tk.args(["/PID", &pid.to_string(), "/T", "/F"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        configure_command(&mut tk);
+        if tk.status().map(|status| status.success()).unwrap_or(false) {
+            return;
+        }
+        let _ = child.kill();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = child.kill();
+    }
+}
+
 fn build_command(shell: &str, command: &str) -> Command {
     match shell {
         "powershell" => {
@@ -214,9 +236,12 @@ pub fn execute_command(
     {
         let mut children = registry.children.lock().map_err(|e| e.to_string())?;
         if let Some(existing) = children.get_mut(&command_id) {
-            let _ = existing.kill();
+            kill_process_tree(existing);
         }
         children.remove(&command_id);
+    }
+    if let Ok(mut stopped) = registry.stopped.lock() {
+        stopped.remove(&command_id);
     }
 
     let mut built = build_command(&shell, &command);
@@ -269,6 +294,7 @@ pub fn execute_command(
     });
 
     let children = registry.children.clone();
+    let stopped_commands = registry.stopped.clone();
     let wait_command_id = command_id.clone();
     let wait_events = events.clone();
     let wait_tails = tails;
@@ -308,13 +334,18 @@ pub fn execute_command(
             Err(_) => (String::new(), String::new()),
         };
 
+        let was_stopped = stopped_commands
+            .lock()
+            .map(|mut set| set.remove(&wait_command_id))
+            .unwrap_or(false);
+
         send_event(
             &wait_events,
             CommandEvent::Finished {
                 run_id,
                 command_id: wait_command_id,
                 success: final_status.as_ref().map(|s| s.success()).unwrap_or(false),
-                stopped: final_status.is_none(),
+                stopped: was_stopped || final_status.is_none(),
                 exit_code: final_status.as_ref().and_then(|s| s.code()),
                 stdout_tail,
                 stderr_tail,
@@ -332,7 +363,10 @@ pub fn stop_command(command_id: String, registry: State<'_, ProcessRegistry>) ->
     let Some(child) = children.get_mut(&command_id) else {
         return Ok(false);
     };
-    child.kill().map_err(|e| e.to_string())?;
+    if let Ok(mut stopped) = registry.stopped.lock() {
+        stopped.insert(command_id.clone());
+    }
+    kill_process_tree(child);
     Ok(true)
 }
 
