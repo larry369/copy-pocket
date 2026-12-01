@@ -218,11 +218,11 @@ input:focus-visible {
 }
 
 .app-header .opacity-slider {
-  order: 2;
+  order: 3;
 }
 
 .app-header .pin-btn {
-  order: 3;
+  order: 2;
 }
 
 .app-header .header-drag {
@@ -237,9 +237,6 @@ input:focus-visible {
   order: 6;
 }
 
-.app-header .layout-btn {
-  order: 7;
-}
 
 .app-header .close-btn {
   order: 8;
@@ -1649,53 +1646,6 @@ input:focus-visible {
 }
 
 /* 分割模式 + 終端機：第三欄在最右側，整高、不遮擋分類與指令 */
-.app[data-layout="split"].has-output {
-  grid-template-areas:
-    "header header header"
-    "categories commands output"
-    "status status status";
-  grid-template-columns: 230px minmax(0, 1fr) var(--terminal-width, 420px);
-}
-
-.app[data-layout="split"] .output-panel {
-  grid-area: output;
-}
-
-/* 單欄模式 + 終端機：左欄分類+指令、右側整高終端機，不遮擋 */
-.app[data-layout="single"].has-output {
-  display: grid;
-  max-width: none;
-  grid-template-areas:
-    "header header"
-    "categories output"
-    "commands output"
-    "status status";
-  grid-template-columns: minmax(0, 1fr) var(--terminal-width, 420px);
-  grid-template-rows: auto auto minmax(0, 1fr) auto;
-}
-
-.app[data-layout="single"].has-output .app-header {
-  grid-area: header;
-}
-
-.app[data-layout="single"].has-output .category-area,
-.app[data-layout="single"].has-output .category-collapsed-bar {
-  grid-area: categories;
-  min-height: 0;
-}
-
-.app[data-layout="single"].has-output .command-area {
-  grid-area: commands;
-}
-
-.app[data-layout="single"].has-output .output-panel {
-  grid-area: output;
-}
-
-.app[data-layout="single"].has-output .statusbar {
-  grid-area: status;
-}
-
 .output-panel .panel-head {
   flex: none;
 }
@@ -1712,6 +1662,25 @@ input:focus-visible {
   flex: 1;
   min-height: 0;
 }
+
+.app.has-output {
+  display: grid;
+  max-width: none;
+  grid-template-areas:
+    "header header"
+    "categories output"
+    "commands output"
+    "status status";
+  grid-template-columns: var(--main-pane-width, minmax(0, 1fr)) var(--terminal-width, 420px);
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+}
+
+.app.has-output .app-header { grid-area: header; }
+.app.has-output .category-area,
+.app.has-output .category-collapsed-bar { grid-area: categories; min-height: 0; }
+.app.has-output .command-area { grid-area: commands; }
+.app.has-output .output-panel { grid-area: output; }
+.app.has-output .statusbar { grid-area: status; }
 
 .output-panel .modal-actions {
   flex: none;
@@ -1986,6 +1955,8 @@ input:focus-visible {
 .mini-capsule {
   display: flex;
   width: calc(var(--mini-base-width, 100%) - 16px);
+  max-width: 100%;
+  min-width: 0;
   height: 36px;
   flex: none;
   align-self: flex-start;
@@ -2032,8 +2003,9 @@ input:focus-visible {
 
 .mini-drag {
   width: 26px;
+  min-width: 0;
   height: 32px;
-  flex: none;
+  flex: 0 1 26px;
   border-radius: 10px;
   background-image: radial-gradient(circle, var(--mini-grip) 1px, transparent 1.3px);
   background-position: center;
@@ -2049,7 +2021,7 @@ input:focus-visible {
 .mini-resize-grip {
   position: absolute;
   top: 4px;
-  left: calc(var(--mini-base-width, 100%) - 8px);
+  left: min(calc(var(--mini-base-width, 100%) - 8px), calc(100% - 8px));
   right: auto;
   bottom: auto;
   z-index: 2;
@@ -2182,7 +2154,8 @@ input:focus-visible {
 
 .mini-body.has-output .output-panel {
   position: relative;
-  width: min(var(--terminal-width, 360px), 65%);
+  width: var(--terminal-width, 360px);
+  flex: none;
   min-width: 160px;
   max-width: 100%;
   min-height: 0;
@@ -2396,95 +2369,6 @@ input:focus-visible {
   color: var(--muted);
   font-size: calc(11px * var(--font-scale));
   text-align: center;
-}
-
-.app[data-layout="split"] {
-  display: grid;
-  max-width: none;
-  grid-template-areas:
-    "header header"
-    "categories commands"
-    "status status";
-  grid-template-columns: 230px minmax(0, 1fr);
-  grid-template-rows: auto minmax(0, 1fr) auto;
-  gap: 12px;
-}
-
-/* 右側輸出區塊不覆蓋原 split/single 的 grid-template-areas；不改 .app-header/.statusbar/.category-area/.command-area */
-
-.app[data-layout="split"] .app-header {
-  grid-area: header;
-}
-
-.app[data-layout="split"] .category-area,
-.app[data-layout="split"] .category-collapsed-bar {
-  grid-area: categories;
-  min-height: 0;
-}
-
-.app[data-layout="split"] .category-area {
-  padding: 10px;
-  overflow-y: auto;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--panel);
-}
-
-.app[data-layout="split"] .category-area::before,
-.app[data-layout="split"] .command-area::before {
-  color: var(--muted);
-  font-size: calc(10px * var(--font-scale));
-  font-weight: 600;
-  letter-spacing: 0.04em;
-}
-
-.app[data-layout="split"] .category-area::before {
-  content: attr(data-label);
-}
-
-.app[data-layout="split"] .command-area {
-  grid-area: commands;
-}
-
-.app[data-layout="split"] .command-area::before {
-  content: attr(data-label);
-}
-
-.app[data-layout="split"] .category-area .tabs-row {
-  flex: 1;
-  align-items: stretch;
-  min-height: 0;
-}
-
-.app[data-layout="split"] .tabs {
-  flex-direction: column;
-  align-items: stretch;
-  overflow-x: hidden;
-  overflow-y: auto;
-  padding-bottom: 0;
-  border-bottom: 0;
-}
-
-.app[data-layout="split"] .tabs::-webkit-scrollbar {
-  width: 6px;
-  height: 0;
-}
-
-.app[data-layout="split"] .tab {
-  width: 100%;
-  justify-content: flex-start;
-}
-
-.app[data-layout="split"] .tab .tab-count {
-  margin-left: auto;
-}
-
-.app[data-layout="split"] .category-collapse-btn {
-  display: none;
-}
-
-.app[data-layout="split"] .statusbar {
-  grid-area: status;
 }
 
 @media (max-width: 420px) {

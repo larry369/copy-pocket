@@ -474,8 +474,6 @@ const zhTW = {
   unpinned: "已取消固定畫面",
   pinOn: "已固定",
   pinOff: "未固定",
-  expandLayout: "展開左右視窗模式",
-  collapseLayout: "縮回單一視窗模式",
   toggleMiniMode: "迷你懸浮模式",
   miniModeOn: "已切換迷你懸浮模式",
   miniModeOff: "已離開迷你懸浮模式",
@@ -655,8 +653,6 @@ const en: Strings = {
   unpinned: "Window unpinned",
   pinOn: "Pinned",
   pinOff: "Not pinned",
-  expandLayout: "Expand to split view",
-  collapseLayout: "Collapse to single view",
   toggleMiniMode: "Mini floating mode",
   miniModeOn: "Mini floating mode enabled",
   miniModeOff: "Mini floating mode disabled",
@@ -1064,15 +1060,6 @@ function EyeIcon({ hidden }: { hidden: boolean }) {
   );
 }
 
-function LayoutIcon({ split }: { split: boolean }) {
-  return (
-    <Icon>
-      <rect x="3" y="4" width="18" height="16" rx="2" />
-      {!split && <path d="M11 4v16" />}
-    </Icon>
-  );
-}
-
 function MiniIcon() {
   return (
     <Icon>
@@ -1137,10 +1124,6 @@ export default function App() {
   const [opacity, setOpacity] = useState(loadOpacity);
   const [categoriesCollapsed, setCategoriesCollapsed] = useState(loadCategoriesCollapsed);
   const [cmdTitlesVisible, setCmdTitlesVisible] = useState(loadCmdTitles);
-  const [isWideViewport, setIsWideViewport] = useState(
-    () => typeof window !== "undefined" && window.matchMedia("(min-width: 900px)").matches,
-  );
-  const [layoutOverride, setLayoutOverride] = useState<"split" | "single" | null>(null);
   const [miniMode, setMiniMode] = useState(false);
   const [miniWidth, setMiniWidth] = useState(loadMiniWidth);
   const [miniHeight, setMiniHeight] = useState(loadMiniHeight);
@@ -1148,7 +1131,6 @@ export default function App() {
   const [miniCategoryOpen, setMiniCategoryOpen] = useState(false);
   const [miniPanelPinned, setMiniPanelPinned] = useState(loadMiniPanelPinned);
   const miniPanelOpen = miniHover || miniCategoryOpen || miniPanelPinned;
-  const isWide = layoutOverride === null ? isWideViewport : layoutOverride === "split";
   const t = I18N[lang];
   const [showGroupAdd, setShowGroupAdd] = useState(false);
   const [groupNameInput, setGroupNameInput] = useState("");
@@ -1189,11 +1171,19 @@ export default function App() {
   // 右側終端機區塊：以 in-flow 欄位呈現，不疊在分類/指令上、不遮擋內容；開啟時視窗往右加寬
   const [outputPanelOpen, setOutputPanelOpen] = useState(false);
   const [outputPanelItemId, setOutputPanelItemId] = useState<string | null>(null);
-  const appResizeRef = useRef<{ w: number; h: number } | null>(null);
-  const miniTerminalResizeRef = useRef<{ width: number } | null>(null);
+  const appRef = useRef<HTMLDivElement>(null);
+  const appResizeRef = useRef<{ w: number; h: number; mainPaneWidth: number } | null>(null);
+  const windowResizeGuardRef = useRef(false);
   const [terminalWidth, setTerminalWidth] = useState(loadTerminalWidth);
   const terminalWidthRef = useRef(terminalWidth);
-  const terminalResizeRef = useRef<{ x: number; width: number } | null>(null);
+  const [mainPaneWidth, setMainPaneWidth] = useState<number | null>(null);
+  const terminalResizeRef = useRef<{
+    x: number;
+    width: number;
+    leftWidth: number;
+    windowWidth: number;
+    height: number;
+  } | null>(null);
   const [cmdMenuId, setCmdMenuId] = useState<string | null>(null);
   const runningIdsRef = useRef<Set<string>>(new Set());
 
@@ -1209,9 +1199,12 @@ export default function App() {
   const opacityTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const codePanRef = useRef<{ x: number; scrollLeft: number; moved: boolean } | null>(null);
   const suppressCodeClickRef = useRef(false);
-  const collapseWidthRef = useRef<number | null>(null);
-  const layoutResizeGuardRef = useRef(false);
-  const miniResizeRef = useRef<{ x: number; width: number; height: number } | null>(null);
+  const miniResizeRef = useRef<{
+    x: number;
+    width: number;
+    height: number;
+    terminalWidth: number;
+  } | null>(null);
   const miniHeightResizeRef = useRef<{ y: number; height: number } | null>(null);
   const miniResizingRef = useRef(false);
   const normalBoundsRef = useRef<{
@@ -1515,30 +1508,23 @@ export default function App() {
   }, [miniPanelPinned]);
 
   useEffect(() => {
-    const query = window.matchMedia("(min-width: 900px)");
-    const onChange = (e: MediaQueryListEvent) => setIsWideViewport(e.matches);
-    setIsWideViewport(query.matches);
-    query.addEventListener("change", onChange);
-    return () => query.removeEventListener("change", onChange);
-  }, []);
-
-  useEffect(() => {
     const onResize = () => {
-      // 自己為 terminal 加減寬的 resize 不處理，避免覆蓋記住的原始寬度
-      if (layoutResizeGuardRef.current) return;
-      // 終端機開著時使用者自行拉過視窗：把新寬度當成關閉後要保留的寬度
-      if (appResizeRef.current && document.documentElement.dataset.view !== "mini") {
-        appResizeRef.current = {
-          ...appResizeRef.current,
-          w: Math.round(window.outerWidth || window.innerWidth),
-          h: Math.round(window.outerHeight || window.innerHeight),
-        };
+      if (windowResizeGuardRef.current) return;
+      if (miniMode || !outputPanelOpen || mainPaneWidth == null) return;
+      // 主模式：終端機右側（視窗右緣）調整終端機寬度，左側固定
+      const width = Math.round(window.outerWidth || window.innerWidth);
+      const nextTerminal = Math.min(
+        TERMINAL_MAX_WIDTH,
+        Math.max(TERMINAL_MIN_WIDTH, width - mainPaneWidth - 34),
+      );
+      if (nextTerminal !== terminalWidthRef.current) {
+        terminalWidthRef.current = nextTerminal;
+        setTerminalWidth(nextTerminal);
       }
-      setLayoutOverride(null);
     };
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
-  }, []);
+  }, [miniMode, outputPanelOpen, mainPaneWidth]);
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -1625,23 +1611,6 @@ export default function App() {
     if (isTauri()) void getCurrentWindow().startDragging().catch(() => {});
   };
 
-  const toggleLayout = async () => {
-    const next = isWide ? "single" : "split";
-    if (next === "split") {
-      collapseWidthRef.current = window.outerWidth || window.innerWidth;
-    }
-    setLayoutOverride(next);
-    showToast(next === "split" ? t.expandLayout : t.collapseLayout);
-
-    if (!isTauri()) return;
-    try {
-      const width =
-        next === "split" ? 1180 : collapseWidthRef.current ?? 760;
-      const height = window.outerHeight || window.innerHeight;
-      await getCurrentWindow().setSize(new LogicalSize(width, height));
-    } catch {}
-  };
-
   const applyWindowBounds = async (
     width: number,
     height: number,
@@ -1689,25 +1658,13 @@ export default function App() {
     setMiniCategoryOpen(false);
     showToast(t.miniModeOn);
     const height = miniPanelPinned ? miniHeight : MINI_COLLAPSED_SIZE.height;
-    if (outputPanelOpen) {
-      miniTerminalResizeRef.current = { width: miniWidth };
-      const width = Math.min(
-        MINI_MAX_WIDTH,
-        miniWidth + terminalWidthRef.current + MINI_TERMINAL_GAP,
-      );
-      setMiniWidth(width);
-      await setWindowSize(width, height);
-      return;
-    }
-    miniTerminalResizeRef.current = null;
-    await setWindowSize(miniWidth, height);
+    const width =
+      miniWidth +
+      (outputPanelOpen ? terminalWidthRef.current + MINI_TERMINAL_GAP : 0);
+    await setWindowSize(width, height);
   };
 
   const exitMiniMode = async () => {
-    if (miniTerminalResizeRef.current) {
-      setMiniWidth(miniTerminalResizeRef.current.width);
-      miniTerminalResizeRef.current = null;
-    }
     setMiniMode(false);
     setMiniHover(false);
     setMiniCategoryOpen(false);
@@ -1730,8 +1687,9 @@ export default function App() {
   useEffect(() => {
     if (!miniMode) return;
     const height = miniPanelOpen ? miniHeight : MINI_COLLAPSED_SIZE.height;
-    void setWindowSize(miniWidth, height);
-  }, [miniMode, miniPanelOpen, miniWidth, miniHeight]);
+    const width = miniWidth + (outputPanelOpen ? terminalWidth + MINI_TERMINAL_GAP : 0);
+    void setWindowSize(width, height);
+  }, [miniMode, miniPanelOpen, miniWidth, miniHeight, outputPanelOpen, terminalWidth]);
 
   const startMiniResize = (e: React.PointerEvent<HTMLElement>) => {
     e.preventDefault();
@@ -1739,8 +1697,9 @@ export default function App() {
     miniResizingRef.current = true;
     miniResizeRef.current = {
       x: e.clientX,
-      width: Math.round(window.outerWidth || window.innerWidth),
+      width: miniWidth,
       height: Math.round(window.outerHeight || window.innerHeight),
+      terminalWidth: terminalWidthRef.current,
     };
     e.currentTarget.setPointerCapture(e.pointerId);
   };
@@ -1748,27 +1707,27 @@ export default function App() {
   const moveMiniResize = (e: React.PointerEvent<HTMLElement>) => {
     const start = miniResizeRef.current;
     if (!start) return;
-    const terminalOpen = miniTerminalResizeRef.current !== null;
-    const minWidth = terminalOpen
-      ? Math.min(
-          MINI_MAX_WIDTH,
-          MINI_MIN_WIDTH + terminalWidthRef.current + MINI_TERMINAL_GAP,
-        )
-      : MINI_MIN_WIDTH;
+    const delta = e.clientX - start.x;
+    // 終端機開啟時拖曳只調整終端機寬度，左側寬度固定不動
+    if (outputPanelOpen) {
+      const nextTerminal = Math.min(
+        TERMINAL_MAX_WIDTH,
+        Math.max(TERMINAL_MIN_WIDTH, Math.round(start.terminalWidth + delta)),
+      );
+      setTerminalWidth(nextTerminal);
+      terminalWidthRef.current = nextTerminal;
+      void setWindowSize(
+        miniWidth + nextTerminal + MINI_TERMINAL_GAP,
+        start.height,
+      );
+      return;
+    }
+    // 終端機未開啟時拖曳決定左側（整個迷你視窗）寬度
     const width = Math.min(
       MINI_MAX_WIDTH,
-      Math.max(minWidth, Math.round(start.width + e.clientX - start.x)),
+      Math.max(MINI_MIN_WIDTH, Math.round(start.width + delta)),
     );
     setMiniWidth(width);
-    // 上方膠囊只跟著原始寬度走，拖曳時同步更新它的基準寬度
-    if (miniTerminalResizeRef.current) {
-      miniTerminalResizeRef.current = {
-        width: Math.max(
-          MINI_MIN_WIDTH,
-          width - terminalWidthRef.current - MINI_TERMINAL_GAP,
-        ),
-      };
-    }
     void setWindowSize(width, start.height);
   };
 
@@ -1799,7 +1758,10 @@ export default function App() {
       Math.max(MINI_MIN_HEIGHT, Math.round(start.height + e.clientY - start.y)),
     );
     setMiniHeight(height);
-    void setWindowSize(miniWidth, height);
+    const width =
+      miniWidth +
+      (outputPanelOpen ? terminalWidthRef.current + MINI_TERMINAL_GAP : 0);
+    void setWindowSize(width, height);
   };
 
   const endMiniHeightResize = (e: React.PointerEvent<HTMLElement>) => {
@@ -2681,77 +2643,89 @@ export default function App() {
   // 終端機不維持視窗原寬、往右加寬一欄；順序重排避免中間擠壓畫面閃一下：
   // 開啟=先加寬視窗再提交版面；關閉=先收起版面再收窄視窗還原。
   const resizeWindowForTerminal = async (open: boolean) => {
-    if (!isTauri()) return;
     if (miniMode) {
-      // 迷你模式：終端機是下方區塊的獨立右側欄，往右加寬視窗而不是擠壓指令欄
+      if (!isTauri()) return;
       const height = miniPanelOpen ? miniHeight : MINI_COLLAPSED_SIZE.height;
-      if (open) {
-        if (miniTerminalResizeRef.current) return;
-        miniTerminalResizeRef.current = { width: miniWidth };
-        const width = Math.min(
-          MINI_MAX_WIDTH,
-          miniWidth + terminalWidthRef.current + MINI_TERMINAL_GAP,
-        );
-        setMiniWidth(width);
-        await setWindowSize(width, height);
-        return;
-      }
-      if (miniTerminalResizeRef.current) {
-        const width = miniTerminalResizeRef.current.width;
-        miniTerminalResizeRef.current = null;
-        setMiniWidth(width);
-        await setWindowSize(width, height);
-      }
+      // 左側寬度固定，終端機開啟時只往右加寬終端機所需寬度
+      const width = open
+        ? miniWidth + terminalWidthRef.current + MINI_TERMINAL_GAP
+        : miniWidth;
+      await setWindowSize(width, height);
       return;
     }
-    const win = getCurrentWindow();
-    try {
-      if (open) {
-        if (appResizeRef.current) return; // 已經往右加寬過，避免重複 +寬
+    if (open) {
+      if (appResizeRef.current) return;
+      const rect = appRef.current?.getBoundingClientRect();
+      const nextMainPaneWidth = Math.max(320, Math.round((rect?.width ?? (window.innerWidth - 24)) - 24));
+      setMainPaneWidth(nextMainPaneWidth);
+      if (!isTauri()) return;
+      try {
+        const win = getCurrentWindow();
         const [factor, inner] = await Promise.all([win.scaleFactor(), win.innerSize()]);
         const logical = inner.toLogical(factor);
-        appResizeRef.current = { w: logical.width, h: logical.height };
-        await win.setSize(new LogicalSize(logical.width + terminalWidthRef.current, logical.height));
-      } else if (appResizeRef.current) {
-        const prev = appResizeRef.current;
-        appResizeRef.current = null;
-        await win.setSize(new LogicalSize(prev.w, prev.h));
-      }
-    } catch {}
+        appResizeRef.current = { w: logical.width, h: logical.height, mainPaneWidth: nextMainPaneWidth };
+        windowResizeGuardRef.current = true;
+        await win.setSize(new LogicalSize(logical.width + terminalWidthRef.current + 10, logical.height));
+        await new Promise<void>((r) => requestAnimationFrame(() => r()));
+        windowResizeGuardRef.current = false;
+      } catch { windowResizeGuardRef.current = false; }
+      return;
+    }
+    const prev = appResizeRef.current;
+    appResizeRef.current = null;
+    setMainPaneWidth(null);
+    if (!isTauri()) return;
+    try {
+      const win = getCurrentWindow();
+      const [factor, inner] = await Promise.all([win.scaleFactor(), win.innerSize()]);
+      const logical = inner.toLogical(factor);
+      const targetW = prev?.w ?? Math.max(320, logical.width - terminalWidthRef.current - 10);
+      windowResizeGuardRef.current = true;
+      await win.setSize(new LogicalSize(targetW, prev?.h ?? logical.height));
+      await new Promise<void>((r) => requestAnimationFrame(() => r()));
+      windowResizeGuardRef.current = false;
+    } catch { windowResizeGuardRef.current = false; }
   };
 
-  // 等 webview 吃到新尺寸並重排後再提交終端機欄，避免擠壓中間態閃一下
   const nextPaint = () =>
     new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
 
   const setTerminalOpen = async (next: boolean) => {
+
     if (next) {
-      layoutResizeGuardRef.current = true;
+
       await resizeWindowForTerminal(true);
+
       await nextPaint();
-      layoutResizeGuardRef.current = false;
+
       flushSync(() => setOutputPanelOpen(true));
+
     } else {
-      // 先記住目前呈現的單／雙欄，收端子縮窗時不要被 resize 事件重算回單欄
-      const keepWide = isWide;
+
       flushSync(() => setOutputPanelOpen(false));
-      layoutResizeGuardRef.current = true;
-      setLayoutOverride(keepWide ? "split" : "single");
+
       await resizeWindowForTerminal(false);
+
       await nextPaint();
-      layoutResizeGuardRef.current = false;
+
     }
+
   };
 
   const openOutputPanel = async (id: string) => {
-    layoutResizeGuardRef.current = true;
+
     await resizeWindowForTerminal(true);
+
     await nextPaint();
-    layoutResizeGuardRef.current = false;
+
     flushSync(() => {
+
       setOutputPanelItemId(id);
+
       setOutputPanelOpen(true);
+
     });
+
   };
 
   const closeOutputPanel = async () => {
@@ -2773,29 +2747,6 @@ export default function App() {
       return;
     }
     await setTerminalOpen(true);
-  };
-
-  // 左側拖曳把手：自由拉寬/縮窄終端機欄（不遮擋、不擋主區），寬度會記住
-  const startTerminalResize = (e: React.PointerEvent<HTMLElement>) => {
-    e.preventDefault();
-    e.stopPropagation();
-    terminalResizeRef.current = { x: e.clientX, width: terminalWidth };
-    e.currentTarget.setPointerCapture(e.pointerId);
-  };
-
-  const moveTerminalResize = (e: React.PointerEvent<HTMLElement>) => {
-    const start = terminalResizeRef.current;
-    if (!start) return;
-    const max = Math.max(TERMINAL_MIN_WIDTH + 80, Math.min(TERMINAL_MAX_WIDTH, window.innerWidth - 260));
-    const next = Math.min(max, Math.max(TERMINAL_MIN_WIDTH, Math.round(start.width + (start.x - e.clientX))));
-    setTerminalWidth(next);
-  };
-
-  const endTerminalResize = (e: React.PointerEvent<HTMLElement>) => {
-    terminalResizeRef.current = null;
-    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-      e.currentTarget.releasePointerCapture(e.pointerId);
-    }
   };
 
   // 右側終端機面板（主模式 app 層 / 迷你 hover 指令右側共用）
@@ -2831,10 +2782,65 @@ export default function App() {
           role="separator"
           aria-orientation="vertical"
           aria-label={t.terminalResize}
-          onPointerDown={startTerminalResize}
-          onPointerMove={moveTerminalResize}
-          onPointerUp={endTerminalResize}
-          onPointerCancel={endTerminalResize}
+          onPointerDown={(e) => {
+            e.preventDefault(); e.stopPropagation();
+            terminalResizeRef.current = {
+              x: e.clientX,
+              width: terminalWidth,
+              leftWidth: miniMode
+                ? miniWidth
+                : mainPaneWidth ??
+                  Math.max(320, Math.round((appRef.current?.getBoundingClientRect().width ?? window.innerWidth) - 24)),
+              windowWidth: Math.round(window.outerWidth || window.innerWidth),
+              height: Math.round(window.outerHeight || window.innerHeight),
+            };
+            // 迷你模式：拖曳時別讓 hover 收起面板；主模式：拖曳期間不做「右緣改終端機寬」判定
+            if (miniMode) miniResizingRef.current = true;
+            else windowResizeGuardRef.current = true;
+            e.currentTarget.setPointerCapture(e.pointerId);
+          }}
+          onPointerMove={(e) => {
+            const start = terminalResizeRef.current;
+            if (!start) return;
+            const delta = e.clientX - start.x;
+            // 終端機左側把手：調整左側寬度（終端機寬度不變、視窗往右加寬）
+            if (miniMode) {
+              const nextLeft = Math.min(
+                MINI_MAX_WIDTH,
+                Math.max(MINI_MIN_WIDTH, Math.round(start.leftWidth + delta)),
+              );
+              setMiniWidth(nextLeft);
+              void setWindowSize(
+                nextLeft + terminalWidthRef.current + MINI_TERMINAL_GAP,
+                start.height,
+              );
+              return;
+            }
+            const nextLeft = Math.max(320, Math.round(start.leftWidth + delta));
+            const winDelta = nextLeft - start.leftWidth;
+            setMainPaneWidth(nextLeft);
+            if (appResizeRef.current) {
+              appResizeRef.current.mainPaneWidth = nextLeft;
+              appResizeRef.current.w = nextLeft + 24;
+            }
+            if (isTauri() && winDelta !== 0) {
+              void getCurrentWindow()
+                .setSize(new LogicalSize(start.windowWidth + winDelta, start.height))
+                .catch(() => {});
+            }
+          }}
+          onPointerUp={(e) => {
+            terminalResizeRef.current = null;
+            if (miniMode) miniResizingRef.current = false;
+            else windowResizeGuardRef.current = false;
+            if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
+          }}
+          onPointerCancel={(e) => {
+            terminalResizeRef.current = null;
+            if (miniMode) miniResizingRef.current = false;
+            else windowResizeGuardRef.current = false;
+            if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
+          }}
         />
         <div className="panel-head">
           <div className="output-panel-heading">
@@ -3252,7 +3258,7 @@ export default function App() {
           className="mini-shell"
           style={
             {
-              "--mini-base-width": `${miniTerminalResizeRef.current?.width ?? miniWidth}px`,
+              "--mini-base-width": `${miniWidth}px`,
               "--mini-body-gap": `${MINI_TERMINAL_GAP}px`,
             } as React.CSSProperties
           }
@@ -3481,9 +3487,9 @@ export default function App() {
 
   return (
     <div
+      ref={appRef}
       className={`app${outputPanelOpen ? " has-output" : ""}`}
-      data-layout={isWide ? "split" : "single"}
-      style={{ "--terminal-width": `${terminalWidth}px` } as React.CSSProperties}
+      style={{ "--terminal-width": `${terminalWidth}px`, ...(outputPanelOpen && mainPaneWidth ? { "--main-pane-width": `${mainPaneWidth}px`, maxWidth: `calc(${mainPaneWidth}px + var(--terminal-width, 420px) + 34px)` } : {}) } as React.CSSProperties}
     >
       <header className="app-header" onPointerDown={startWindowDrag}>
         <div className="header-drag" data-tauri-drag-region />
@@ -3507,16 +3513,6 @@ export default function App() {
           aria-pressed={alwaysOnTop}
         >
           <PinIcon />
-        </button>
-        <button
-          type="button"
-          className={`icon-btn layout-btn${isWide ? " is-active" : ""}`}
-          onClick={toggleLayout}
-          title={isWide ? t.collapseLayout : t.expandLayout}
-          aria-label={isWide ? t.collapseLayout : t.expandLayout}
-          aria-pressed={isWide}
-        >
-          <LayoutIcon split={isWide} />
         </button>
         <button
           type="button"
@@ -3637,7 +3633,7 @@ export default function App() {
         </button>
       </header>
 
-      {!isWide && categoriesCollapsed ? (
+      {categoriesCollapsed ? (
         <div className="category-collapsed-bar">
           <div className="category-collapsed-select-wrap">
             <select

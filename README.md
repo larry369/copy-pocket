@@ -20,9 +20,7 @@ A local snippet and command organizer built with React + Tauri 2. Organize comma
 
 ---
 
-- **Single-column:** Category area and command search on top, command list below. The category area can collapse into a dropdown.
-- **Split view:** The category sidebar stays fixed at `230px`; the command area grows as you widen the window.
-- **Automatic switching:** Windows `900px` wide or wider use split view; narrower windows return to single-column. After using the manual toggle, resizing the window restores automatic behavior.
+- **Layout:** Category area and command search on top, command list below. The category area can collapse into a dropdown.
 - **Status bar:** The `copy-pocket` logo appears on the left; the right shows category count, group count, and filtered command count, e.g. `8 categories · 1 group · showing 4 / 15 commands`.
 
 ### 2. 視窗操作 / Window Controls
@@ -37,11 +35,10 @@ A local snippet and command organizer built with React + Tauri 2. Organize comma
 
 ---
 
-- The title bar contains **Settings menu**, **Opacity slider**, and **Always on top** on the left; **Minimize**, **Mini mode**, **Single/split toggle**, and **Close** on the right.
+- The title bar contains **Settings menu**, **Opacity slider**, and **Always on top** on the left; **Minimize**, **Mini mode**, and **Close** on the right.
 - The native border is hidden; drag any empty area of the title bar to move the window. In normal mode you can also drag the window edges to resize.
 - **Opacity slider:** `40%–100%`, default `100%`. Lower values reveal windows behind it. The expanded mini-mode panel shares the same setting.
 - **Always on top:** Toggle whether the window stays above all other windows.
-- **Single/split toggle:** Split mode widens the window; returning to single-column restores the previous width.
 - **Minimize / Close:** Use native Windows behavior.
 - Window controls only work in the Tauri desktop app; native window actions are unavailable in the browser dev server (`npm run dev`).
 
