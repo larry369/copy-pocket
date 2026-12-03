@@ -1130,6 +1130,9 @@ export default function App() {
   const [miniHover, setMiniHover] = useState(false);
   const [miniCategoryOpen, setMiniCategoryOpen] = useState(false);
   const [miniPanelPinned, setMiniPanelPinned] = useState(loadMiniPanelPinned);
+  const [miniControlsCompact, setMiniControlsCompact] = useState(false);
+  const [miniControlsMenuOpen, setMiniControlsMenuOpen] = useState(false);
+  const miniControlsRef = useRef<HTMLDivElement | null>(null);
   const miniPanelOpen = miniHover || miniCategoryOpen || miniPanelPinned;
   const t = I18N[lang];
   const [showGroupAdd, setShowGroupAdd] = useState(false);
@@ -1378,7 +1381,9 @@ export default function App() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        if (menuOpen) {
+        if (miniControlsMenuOpen) {
+          setMiniControlsMenuOpen(false);
+        } else if (menuOpen) {
           setMenuOpen(false);
         } else if (groupMenuId) {
           setGroupMenuId(null);
@@ -1412,6 +1417,7 @@ export default function App() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
+    miniControlsMenuOpen,
     menuOpen,
     groupMenuId,
     cmdMenuId,
@@ -1506,6 +1512,39 @@ export default function App() {
       localStorage.setItem(STORAGE_MINI_PANEL_PINNED_KEY, miniPanelPinned ? "1" : "0");
     } catch {}
   }, [miniPanelPinned]);
+
+  useEffect(() => {
+    if (!miniMode) setMiniControlsCompact(false);
+    if (!miniMode || !miniPanelOpen) {
+      setMiniControlsMenuOpen(false);
+      return;
+    }
+    const el = miniControlsRef.current;
+    if (!el) return;
+    const updateCompact = () => {
+      const width = el.clientWidth;
+      if (width > 0) setMiniControlsCompact(width < 320);
+    };
+    updateCompact();
+    const observer = new ResizeObserver(updateCompact);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [miniMode, miniPanelOpen]);
+
+  useEffect(() => {
+    if (!miniControlsCompact) setMiniControlsMenuOpen(false);
+  }, [miniControlsCompact]);
+
+  useEffect(() => {
+    if (!miniControlsMenuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (!(e.target instanceof Element) || !e.target.closest(".mini-controls-more")) {
+        setMiniControlsMenuOpen(false);
+      }
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    return () => window.removeEventListener("pointerdown", onPointerDown);
+  }, [miniControlsMenuOpen]);
 
   useEffect(() => {
     const onResize = () => {
@@ -3338,53 +3377,116 @@ export default function App() {
               style={{ "--terminal-width": `${terminalWidth}px` } as React.CSSProperties}
             >
               <div className="mini-panel">
-                <div className="mini-panel-controls">
+                <div className="mini-panel-controls" ref={miniControlsRef}>
                   <input
                     type="range"
                     className="opacity-slider mini-opacity-slider"
                     min={40}
                     max={100}
-                    step={5}
+                    step={1}
                     value={opacity}
                     onChange={(e) => setOpacity(Number(e.target.value))}
                     title={`${t.opacity}：${opacity}%`}
                     aria-label={t.opacity}
                   />
                   <span className="mini-opacity-value">{opacity}%</span>
-                  <button
-                    type="button"
-                    className={`icon-btn mini-btn mini-titles-btn${cmdTitlesVisible ? " is-active" : ""}`}
-                    onClick={() => setCmdTitlesVisible((prev) => !prev)}
-                    title={cmdTitlesVisible ? undefined : t.commandTitle}
-                    aria-label={t.commandTitle}
-                    aria-pressed={cmdTitlesVisible}
-                  >
-                    <EyeIcon hidden={!cmdTitlesVisible} />
-                  </button>
-                  <button
-                    type="button"
-                    className={`icon-btn mini-btn mini-pin-panel-btn${miniPanelPinned ? " is-pinned" : ""}`}
-                    onClick={() => {
-                      const next = !miniPanelPinned;
-                      setMiniPanelPinned(next);
-                      showToast(next ? t.panelPinned : t.panelUnpinned);
-                    }}
-                    title={miniPanelPinned ? t.unpinPanel : t.pinPanel}
-                    aria-label={miniPanelPinned ? t.unpinPanel : t.pinPanel}
-                    aria-pressed={miniPanelPinned}
-                  >
-                    <PinIcon />
-                  </button>
-                  <button
-                    type="button"
-                    className={`icon-btn mini-btn mini-output-btn${outputPanelOpen ? " is-active" : ""}`}
-                    onClick={() => void toggleOutputPanel()}
-                    title={t.viewOutput}
-                    aria-label={t.viewOutput}
-                    aria-pressed={outputPanelOpen}
-                  >
-                    <OutputIcon />
-                  </button>
+                  {miniControlsCompact ? (
+                    <div className="cmd-more mini-controls-more">
+                      <button
+                        type="button"
+                        className={`icon-btn mini-btn cmd-more-btn${miniControlsMenuOpen ? " is-active" : ""}`}
+                        onClick={() => setMiniControlsMenuOpen((prev) => !prev)}
+                        title={t.moreActions}
+                        aria-label={t.moreActions}
+                        aria-haspopup="menu"
+                        aria-expanded={miniControlsMenuOpen}
+                      >
+                        ⋮
+                      </button>
+                      {miniControlsMenuOpen && (
+                        <div className="cmd-more-menu mini-controls-menu" role="menu">
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className={`cmd-more-item${cmdTitlesVisible ? " is-active" : ""}`}
+                            onClick={() => {
+                              setCmdTitlesVisible((prev) => !prev);
+                              setMiniControlsMenuOpen(false);
+                            }}
+                            aria-pressed={cmdTitlesVisible}
+                          >
+                            <EyeIcon hidden={!cmdTitlesVisible} />
+                            <span>{t.commandTitle}</span>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className={`cmd-more-item${miniPanelPinned ? " is-active" : ""}`}
+                            onClick={() => {
+                              const next = !miniPanelPinned;
+                              setMiniPanelPinned(next);
+                              setMiniControlsMenuOpen(false);
+                              showToast(next ? t.panelPinned : t.panelUnpinned);
+                            }}
+                            aria-pressed={miniPanelPinned}
+                          >
+                            <PinIcon />
+                            <span>{miniPanelPinned ? t.unpinPanel : t.pinPanel}</span>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className={`cmd-more-item${outputPanelOpen ? " is-active" : ""}`}
+                            onClick={() => {
+                              setMiniControlsMenuOpen(false);
+                              void toggleOutputPanel();
+                            }}
+                            aria-pressed={outputPanelOpen}
+                          >
+                            <OutputIcon />
+                            <span>{t.viewOutput}</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        className={`icon-btn mini-btn mini-titles-btn${cmdTitlesVisible ? " is-active" : ""}`}
+                        onClick={() => setCmdTitlesVisible((prev) => !prev)}
+                        title={cmdTitlesVisible ? undefined : t.commandTitle}
+                        aria-label={t.commandTitle}
+                        aria-pressed={cmdTitlesVisible}
+                      >
+                        <EyeIcon hidden={!cmdTitlesVisible} />
+                      </button>
+                      <button
+                        type="button"
+                        className={`icon-btn mini-btn mini-pin-panel-btn${miniPanelPinned ? " is-pinned" : ""}`}
+                        onClick={() => {
+                          const next = !miniPanelPinned;
+                          setMiniPanelPinned(next);
+                          showToast(next ? t.panelPinned : t.panelUnpinned);
+                        }}
+                        title={miniPanelPinned ? t.unpinPanel : t.pinPanel}
+                        aria-label={miniPanelPinned ? t.unpinPanel : t.pinPanel}
+                        aria-pressed={miniPanelPinned}
+                      >
+                        <PinIcon />
+                      </button>
+                      <button
+                        type="button"
+                        className={`icon-btn mini-btn mini-output-btn${outputPanelOpen ? " is-active" : ""}`}
+                        onClick={() => void toggleOutputPanel()}
+                        title={t.viewOutput}
+                        aria-label={t.viewOutput}
+                        aria-pressed={outputPanelOpen}
+                      >
+                        <OutputIcon />
+                      </button>
+                    </>
+                  )}
                 </div>
                 <div className="mini-content">
                 {miniCategoryOpen ? (
@@ -3498,7 +3600,7 @@ export default function App() {
           className="opacity-slider"
           min={40}
           max={100}
-          step={5}
+          step={1}
           value={opacity}
           onChange={(e) => setOpacity(Number(e.target.value))}
           title={`${t.opacity}：${opacity}%`}

@@ -2175,6 +2175,20 @@ input:focus-visible {
   text-align: right;
 }
 
+.mini-controls-more {
+  flex: none;
+}
+
+.mini-controls-menu {
+  min-width: 148px;
+  border-color: var(--border);
+}
+
+.mini-controls-menu .cmd-more-item.is-active {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
 .mini-group-section {
   display: flex;
   flex: none;
