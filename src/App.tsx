@@ -158,7 +158,7 @@ const TERMINAL_PANEL_WIDTH = 420;
 const TERMINAL_MIN_WIDTH = 240;
 const TERMINAL_MAX_WIDTH = 900;
 const STORAGE_TERMINAL_WIDTH_KEY = "command_pocket_terminal_width_v1";
-const MINI_COLLAPSED_SIZE = { width: MINI_MIN_WIDTH, height: 44 };
+const MINI_COLLAPSED_SIZE = { width: 44, height: 38 };
 const MINI_EXPANDED_SIZE = { width: MINI_MIN_WIDTH, height: 420 };
 
 const DEFAULT_COMMANDS: CommandItem[] = [
@@ -1130,7 +1130,6 @@ export default function App() {
   const [miniHover, setMiniHover] = useState(false);
   const [miniCategoryOpen, setMiniCategoryOpen] = useState(false);
   const [miniPanelPinned, setMiniPanelPinned] = useState(loadMiniPanelPinned);
-  const [miniControlsCompact, setMiniControlsCompact] = useState(false);
   const [miniControlsMenuOpen, setMiniControlsMenuOpen] = useState(false);
   const miniControlsRef = useRef<HTMLDivElement | null>(null);
   const miniPanelOpen = miniHover || miniCategoryOpen || miniPanelPinned;
@@ -1514,26 +1513,8 @@ export default function App() {
   }, [miniPanelPinned]);
 
   useEffect(() => {
-    if (!miniMode) setMiniControlsCompact(false);
-    if (!miniMode || !miniPanelOpen) {
-      setMiniControlsMenuOpen(false);
-      return;
-    }
-    const el = miniControlsRef.current;
-    if (!el) return;
-    const updateCompact = () => {
-      const width = el.clientWidth;
-      if (width > 0) setMiniControlsCompact(width < 320);
-    };
-    updateCompact();
-    const observer = new ResizeObserver(updateCompact);
-    observer.observe(el);
-    return () => observer.disconnect();
+    if (!miniMode || !miniPanelOpen) setMiniControlsMenuOpen(false);
   }, [miniMode, miniPanelOpen]);
-
-  useEffect(() => {
-    if (!miniControlsCompact) setMiniControlsMenuOpen(false);
-  }, [miniControlsCompact]);
 
   useEffect(() => {
     if (!miniControlsMenuOpen) return;
@@ -1678,16 +1659,20 @@ export default function App() {
 
   const enterMiniMode = async () => {
     if (isTauri()) {
+      const outerWidth = window.outerWidth || window.innerWidth;
+      const outerHeight = window.outerHeight || window.innerHeight;
       normalBoundsRef.current = {
-        width: window.outerWidth || window.innerWidth,
-        height: window.outerHeight || window.innerHeight,
+        width: outputPanelOpen
+          ? Math.max(MAIN_MIN_SIZE.width, outerWidth - terminalWidthRef.current - MINI_TERMINAL_GAP)
+          : outerWidth,
+        height: outerHeight,
         x: window.screenX ?? 0,
         y: window.screenY ?? 0,
       };
       try {
         await getCurrentWindow().setResizable(false);
         await getCurrentWindow().setMinSize(
-          new LogicalSize(MINI_MIN_WIDTH, MINI_COLLAPSED_SIZE.height),
+          new LogicalSize(44, MINI_COLLAPSED_SIZE.height),
         );
       } catch {}
     }
@@ -1718,7 +1703,10 @@ export default function App() {
     }
     const bounds = normalBoundsRef.current;
     if (bounds) {
-      await applyWindowBounds(bounds.width, bounds.height, false, bounds);
+      const extraWidth = outputPanelOpen ? terminalWidthRef.current + 34 : 0;
+      const width = bounds.width + extraWidth;
+      setMainPaneWidth(bounds.width);
+      await applyWindowBounds(width, bounds.height, false, bounds);
       normalBoundsRef.current = null;
     }
   };
@@ -2726,45 +2714,55 @@ export default function App() {
     } catch { windowResizeGuardRef.current = false; }
   };
 
-  const nextPaint = () =>
-    new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
-
   const setTerminalOpen = async (next: boolean) => {
-
     if (next) {
-
-      await resizeWindowForTerminal(true);
-
-      await nextPaint();
-
-      flushSync(() => setOutputPanelOpen(true));
-
+      if (miniMode) {
+        flushSync(() => setOutputPanelOpen(true));
+        await resizeWindowForTerminal(true);
+        return;
+      }
+      const rect = appRef.current?.getBoundingClientRect();
+      const nextMainPaneWidth = Math.max(320, Math.round((rect?.width ?? (window.innerWidth - 24)) - 24));
+      if (!appResizeRef.current) {
+        if (isTauri()) {
+          try {
+            const win = getCurrentWindow();
+            const [factor, inner] = await Promise.all([win.scaleFactor(), win.innerSize()]);
+            const logical = inner.toLogical(factor);
+            appResizeRef.current = { w: logical.width, h: logical.height, mainPaneWidth: nextMainPaneWidth };
+          } catch {
+            appResizeRef.current = { w: 0, h: 0, mainPaneWidth: nextMainPaneWidth };
+          }
+        } else {
+          appResizeRef.current = { w: 0, h: 0, mainPaneWidth: nextMainPaneWidth };
+        }
+      }
+      windowResizeGuardRef.current = true;
+      flushSync(() => {
+        setMainPaneWidth(appResizeRef.current?.mainPaneWidth ?? nextMainPaneWidth);
+        setOutputPanelOpen(true);
+      });
+      if (isTauri()) {
+        try {
+          const win = getCurrentWindow();
+          const [factor, inner] = await Promise.all([win.scaleFactor(), win.innerSize()]);
+          const logical = inner.toLogical(factor);
+          await win.setSize(new LogicalSize((appResizeRef.current?.w ?? logical.width) + terminalWidthRef.current + 10, logical.height));
+          await new Promise<void>((r) => requestAnimationFrame(() => r()));
+        } catch {}
+      }
+      windowResizeGuardRef.current = false;
     } else {
-
       flushSync(() => setOutputPanelOpen(false));
-
       await resizeWindowForTerminal(false);
-
-      await nextPaint();
-
     }
-
   };
 
   const openOutputPanel = async (id: string) => {
-
-    await resizeWindowForTerminal(true);
-
-    await nextPaint();
-
-    flushSync(() => {
-
-      setOutputPanelItemId(id);
-
-      setOutputPanelOpen(true);
-
-    });
-
+    if (!outputPanelOpen) {
+      await setTerminalOpen(true);
+    }
+    setOutputPanelItemId(id);
   };
 
   const closeOutputPanel = async () => {
@@ -3302,75 +3300,95 @@ export default function App() {
             } as React.CSSProperties
           }
         >
-          <div className="mini-capsule" data-tauri-drag-region onPointerDown={startWindowDrag}>
+          <div className={`mini-capsule${miniPanelOpen ? "" : " is-collapsed"}`} data-tauri-drag-region onPointerDown={startWindowDrag}>
             <span className="mini-drag" data-tauri-drag-region title={t.moveWindow} />
-            <button
-              type="button"
-              data-tauri-drag-region="false"
-              className="mini-name"
-              onClick={() => setMiniCategoryOpen((prev) => !prev)}
-              title={activeTab || t.noCategories}
-              aria-label={activeTab || t.noCategories}
-              aria-expanded={miniCategoryOpen}
-            >
-              <span className="mini-name-text">{activeTab || t.noCategories}</span>
-              <span className="mini-chevron" aria-hidden="true">
-                ▾
-              </span>
-            </button>
-            <button
-              type="button"
-              data-tauri-drag-region="false"
-              className={`icon-btn mini-btn${alwaysOnTop ? " is-pinned" : ""}`}
-              onClick={() => void toggleAlwaysOnTop()}
-              title={`${t.pinWindow}：${alwaysOnTop ? t.pinOn : t.pinOff}`}
-              aria-label={`${t.pinWindow}：${alwaysOnTop ? t.pinOn : t.pinOff}`}
-              aria-pressed={alwaysOnTop}
-            >
-              <PinIcon />
-            </button>
-            <button
-              type="button"
-              data-tauri-drag-region="false"
-              className="icon-btn mini-btn"
-              onClick={() => void exitMiniMode()}
-              title={t.expandMini}
-              aria-label={t.expandMini}
-            >
-              <ExpandMiniIcon />
-            </button>
-            <button
-              type="button"
-              data-tauri-drag-region="false"
-              className="icon-btn mini-btn"
-              onClick={() => void minimizeWindow()}
-              title={t.minimizeWindow}
-              aria-label={t.minimizeWindow}
-            >
-              <MinimizeIcon />
-            </button>
-            <button
-              type="button"
-              data-tauri-drag-region="false"
-              className="icon-btn mini-btn icon-btn--danger"
-              onClick={() => void closeWindow()}
-              title={t.closeWindow}
-              aria-label={t.closeWindow}
-            >
-              <CloseIcon />
-            </button>
+            {!miniPanelOpen ? (
+              <button
+                type="button"
+                data-tauri-drag-region="false"
+                className="mini-toggle"
+                onClick={() => setMiniCategoryOpen(true)}
+                title={activeTab || t.noCategories}
+                aria-label={activeTab || t.noCategories}
+                aria-expanded={false}
+              >
+                <MiniIcon />
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  data-tauri-drag-region="false"
+                  className="mini-name"
+                  onClick={() => setMiniCategoryOpen((prev) => !prev)}
+                  title={activeTab || t.noCategories}
+                  aria-label={activeTab || t.noCategories}
+                  aria-expanded={miniCategoryOpen}
+                >
+                  <span className="mini-name-text">{activeTab || t.noCategories}</span>
+                  <span className="mini-chevron" aria-hidden="true">
+                    ▾
+                  </span>
+                </button>
+                <div className="mini-capsule-actions">
+                  <button
+                    type="button"
+                    data-tauri-drag-region="false"
+                    className={`icon-btn mini-btn${alwaysOnTop ? " is-pinned" : ""}`}
+                    onClick={() => void toggleAlwaysOnTop()}
+                    title={`${t.pinWindow}：${alwaysOnTop ? t.pinOn : t.pinOff}`}
+                    aria-label={`${t.pinWindow}：${alwaysOnTop ? t.pinOn : t.pinOff}`}
+                    aria-pressed={alwaysOnTop}
+                  >
+                    <PinIcon />
+                  </button>
+                  <button
+                    type="button"
+                    data-tauri-drag-region="false"
+                    className="icon-btn mini-btn"
+                    onClick={() => void minimizeWindow()}
+                    title={t.minimizeWindow}
+                    aria-label={t.minimizeWindow}
+                  >
+                    <MinimizeIcon />
+                  </button>
+                  <button
+                    type="button"
+                    data-tauri-drag-region="false"
+                    className="icon-btn mini-btn icon-btn--danger"
+                    onClick={() => void closeWindow()}
+                    title={t.closeWindow}
+                    aria-label={t.closeWindow}
+                  >
+                    <CloseIcon />
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  data-tauri-drag-region="false"
+                  className="icon-btn mini-btn mini-expand-btn"
+                  onClick={() => void exitMiniMode()}
+                  title={t.expandMini}
+                  aria-label={t.expandMini}
+                >
+                  <ExpandMiniIcon />
+                </button>
+              </>
+            )}
           </div>
-          <div
-            className="mini-resize-grip"
-            role="separator"
-            aria-orientation="vertical"
-            title={t.resizeMiniWidth}
-            aria-label={t.resizeMiniWidth}
-            onPointerDown={startMiniResize}
-            onPointerMove={moveMiniResize}
-            onPointerUp={endMiniResize}
-            onPointerCancel={endMiniResize}
-          />
+          {miniPanelOpen && (
+            <div  
+              className="mini-resize-grip"  
+              role="separator"  
+              aria-orientation="vertical"  
+              title={t.resizeMiniWidth}  
+              aria-label={t.resizeMiniWidth}  
+              onPointerDown={startMiniResize}  
+              onPointerMove={moveMiniResize}  
+              onPointerUp={endMiniResize}  
+              onPointerCancel={endMiniResize}  
+            />
+          )}
           {miniPanelOpen && (
             <div
               className={`mini-body${outputPanelOpen ? " has-output" : ""}`}
@@ -3378,115 +3396,75 @@ export default function App() {
             >
               <div className="mini-panel">
                 <div className="mini-panel-controls" ref={miniControlsRef}>
-                  <input
-                    type="range"
-                    className="opacity-slider mini-opacity-slider"
-                    min={40}
-                    max={100}
-                    step={1}
-                    value={opacity}
-                    onChange={(e) => setOpacity(Number(e.target.value))}
-                    title={`${t.opacity}：${opacity}%`}
-                    aria-label={t.opacity}
-                  />
-                  <span className="mini-opacity-value">{opacity}%</span>
-                  {miniControlsCompact ? (
-                    <div className="cmd-more mini-controls-more">
-                      <button
-                        type="button"
-                        className={`icon-btn mini-btn cmd-more-btn${miniControlsMenuOpen ? " is-active" : ""}`}
-                        onClick={() => setMiniControlsMenuOpen((prev) => !prev)}
-                        title={t.moreActions}
-                        aria-label={t.moreActions}
-                        aria-haspopup="menu"
-                        aria-expanded={miniControlsMenuOpen}
-                      >
-                        ⋮
-                      </button>
-                      {miniControlsMenuOpen && (
-                        <div className="cmd-more-menu mini-controls-menu" role="menu">
-                          <button
-                            type="button"
-                            role="menuitem"
-                            className={`cmd-more-item${cmdTitlesVisible ? " is-active" : ""}`}
-                            onClick={() => {
-                              setCmdTitlesVisible((prev) => !prev);
-                              setMiniControlsMenuOpen(false);
-                            }}
-                            aria-pressed={cmdTitlesVisible}
-                          >
-                            <EyeIcon hidden={!cmdTitlesVisible} />
-                            <span>{t.commandTitle}</span>
-                          </button>
-                          <button
-                            type="button"
-                            role="menuitem"
-                            className={`cmd-more-item${miniPanelPinned ? " is-active" : ""}`}
-                            onClick={() => {
-                              const next = !miniPanelPinned;
-                              setMiniPanelPinned(next);
-                              setMiniControlsMenuOpen(false);
-                              showToast(next ? t.panelPinned : t.panelUnpinned);
-                            }}
-                            aria-pressed={miniPanelPinned}
-                          >
-                            <PinIcon />
-                            <span>{miniPanelPinned ? t.unpinPanel : t.pinPanel}</span>
-                          </button>
-                          <button
-                            type="button"
-                            role="menuitem"
-                            className={`cmd-more-item${outputPanelOpen ? " is-active" : ""}`}
-                            onClick={() => {
-                              setMiniControlsMenuOpen(false);
-                              void toggleOutputPanel();
-                            }}
-                            aria-pressed={outputPanelOpen}
-                          >
-                            <OutputIcon />
-                            <span>{t.viewOutput}</span>
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  ) : (
-                    <>
-                      <button
-                        type="button"
-                        className={`icon-btn mini-btn mini-titles-btn${cmdTitlesVisible ? " is-active" : ""}`}
-                        onClick={() => setCmdTitlesVisible((prev) => !prev)}
-                        title={cmdTitlesVisible ? undefined : t.commandTitle}
-                        aria-label={t.commandTitle}
-                        aria-pressed={cmdTitlesVisible}
-                      >
-                        <EyeIcon hidden={!cmdTitlesVisible} />
-                      </button>
-                      <button
-                        type="button"
-                        className={`icon-btn mini-btn mini-pin-panel-btn${miniPanelPinned ? " is-pinned" : ""}`}
-                        onClick={() => {
-                          const next = !miniPanelPinned;
-                          setMiniPanelPinned(next);
-                          showToast(next ? t.panelPinned : t.panelUnpinned);
-                        }}
-                        title={miniPanelPinned ? t.unpinPanel : t.pinPanel}
-                        aria-label={miniPanelPinned ? t.unpinPanel : t.pinPanel}
-                        aria-pressed={miniPanelPinned}
-                      >
-                        <PinIcon />
-                      </button>
-                      <button
-                        type="button"
-                        className={`icon-btn mini-btn mini-output-btn${outputPanelOpen ? " is-active" : ""}`}
-                        onClick={() => void toggleOutputPanel()}
-                        title={t.viewOutput}
-                        aria-label={t.viewOutput}
-                        aria-pressed={outputPanelOpen}
-                      >
-                        <OutputIcon />
-                      </button>
-                    </>
-                  )}
+                  <button
+                    type="button"
+                    className={`icon-btn mini-btn mini-pin-panel-btn${miniPanelPinned ? " is-pinned" : ""}`}
+                    onClick={() => {
+                      const next = !miniPanelPinned;
+                      setMiniPanelPinned(next);
+                      showToast(next ? t.panelPinned : t.panelUnpinned);
+                    }}
+                    title={miniPanelPinned ? t.unpinPanel : t.pinPanel}
+                    aria-label={miniPanelPinned ? t.unpinPanel : t.pinPanel}
+                    aria-pressed={miniPanelPinned}
+                  >
+                    <PinIcon />
+                  </button>
+                  <label className="mini-opacity" title={`${t.opacity}：${opacity}%`}>
+                    <input
+                      type="range"
+                      className="opacity-slider mini-opacity-slider"
+                      min={40}
+                      max={100}
+                      step={1}
+                      value={opacity}
+                      onChange={(e) => setOpacity(Number(e.target.value))}
+                      aria-label={t.opacity}
+                    />
+                  </label>
+                  <div className="cmd-more mini-controls-more">
+                    <button
+                      type="button"
+                      className={`icon-btn mini-btn cmd-more-btn${miniControlsMenuOpen ? " is-active" : ""}`}
+                      onClick={() => setMiniControlsMenuOpen((prev) => !prev)}
+                      title={t.moreActions}
+                      aria-label={t.moreActions}
+                      aria-haspopup="menu"
+                      aria-expanded={miniControlsMenuOpen}
+                    >
+                      ⋯
+                    </button>
+                    {miniControlsMenuOpen && (
+                      <div className="cmd-more-menu mini-controls-menu" role="menu">
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className={`cmd-more-item${cmdTitlesVisible ? " is-active" : ""}`}
+                          onClick={() => {
+                            setCmdTitlesVisible((prev) => !prev);
+                            setMiniControlsMenuOpen(false);
+                          }}
+                          aria-pressed={cmdTitlesVisible}
+                        >
+                          <EyeIcon hidden={!cmdTitlesVisible} />
+                          <span>{t.commandTitle}</span>
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className={`cmd-more-item${outputPanelOpen ? " is-active" : ""}`}
+                          onClick={() => {
+                            setMiniControlsMenuOpen(false);
+                            void toggleOutputPanel();
+                          }}
+                          aria-pressed={outputPanelOpen}
+                        >
+                          <OutputIcon />
+                          <span>{t.viewOutput}</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 </div>
                 <div className="mini-content">
                 {miniCategoryOpen ? (
@@ -3761,7 +3739,7 @@ export default function App() {
           </div>
           <button
             type="button"
-            className="category-collapse-btn category-collapse-btn--boxed"
+            className="category-collapse-btn"
             onClick={() => setCategoriesCollapsed(false)}
             title={t.expandCategories}
             aria-label={t.expandCategories}

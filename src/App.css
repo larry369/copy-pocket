@@ -183,7 +183,7 @@ input:focus-visible {
   gap: 10px;
   height: 100%;
   max-width: 760px;
-  margin: 0 auto;
+  margin: 0;
   padding: 12px;
 }
 
@@ -1462,8 +1462,14 @@ input:focus-visible {
 }
 
 .run-badge--error {
-  border-color: var(--danger);
+  min-width: 0;
+  height: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
   color: var(--danger);
+  font-weight: 700;
+  line-height: 1;
 }
 
 .run-badge--stopped {
@@ -1666,6 +1672,7 @@ input:focus-visible {
 .app.has-output {
   display: grid;
   max-width: none;
+  margin: 0;
   grid-template-areas:
     "header header"
     "categories output"
@@ -1919,7 +1926,8 @@ input:focus-visible {
 
 :root[data-view="mini"] button:focus-visible,
 :root[data-view="mini"] input:focus-visible {
-  outline: none;
+  outline: 2px solid color-mix(in srgb, var(--accent) 70%, transparent);
+  outline-offset: 1px;
   box-shadow: none;
 }
 
@@ -1952,23 +1960,37 @@ input:focus-visible {
   padding: 4px 12px 4px 4px;
 }
 
+.mini-root:not(.is-expanded) .mini-shell {
+  gap: 0;
+  padding: 4px;
+}
+
 .mini-capsule {
   display: flex;
   width: calc(var(--mini-base-width, 100%) - 16px);
   max-width: 100%;
   min-width: 0;
-  height: 36px;
+  height: 30px;
   flex: none;
   align-self: flex-start;
   align-items: center;
-  gap: 3px;
-  padding: 0 10px 0 4px;
+  gap: 2px;
+  padding: 0 6px 0 4px;
   border: 1px solid var(--border);
-  border-radius: 18px;
+  border-radius: 15px;
   background: var(--mini-surface);
   backdrop-filter: blur(12px);
   /* box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35); */
   color: var(--text);
+}
+
+.mini-capsule.is-collapsed {
+  width: 32px;
+  height: 32px;
+  justify-content: center;
+  gap: 0;
+  padding: 0;
+  border-radius: 16px;
 }
 
 .mini-name {
@@ -1977,7 +1999,7 @@ input:focus-visible {
   flex: 1;
   align-items: center;
   gap: 4px;
-  padding: 0 4px 0 8px;
+  padding: 0 4px 0 6px;
   border: 0;
   background: transparent;
   color: var(--text);
@@ -2002,20 +2024,80 @@ input:focus-visible {
 }
 
 .mini-drag {
-  width: 26px;
+  width: 20px;
   min-width: 0;
-  height: 32px;
-  flex: 0 1 26px;
-  border-radius: 10px;
+  height: 24px;
+  flex: 0 1 20px;
+  border-radius: 8px;
   background-image: radial-gradient(circle, var(--mini-grip) 1px, transparent 1.3px);
   background-position: center;
   background-repeat: repeat;
-  background-size: 6px 6px;
+  background-size: 5px 5px;
   cursor: grab;
 }
 
 .mini-drag:active {
   cursor: grabbing;
+}
+
+.mini-capsule.is-collapsed .mini-drag {
+  display: none;
+}
+
+.mini-toggle {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 13px;
+  background: transparent;
+  color: var(--text);
+}
+
+.mini-toggle:hover {
+  background: var(--mini-hover-bg);
+}
+
+.mini-toggle svg {
+  width: 16px;
+  height: 16px;
+}
+
+.mini-capsule-actions {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  max-width: 0;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(4px);
+  transition: max-width 0.16s ease, opacity 0.16s ease, transform 0.16s ease;
+}
+
+.mini-capsule:hover .mini-capsule-actions,
+.mini-capsule:focus-within .mini-capsule-actions {
+  max-width: 90px;
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateX(0);
+}
+
+@media (hover: none) {
+  .mini-capsule-actions {
+    max-width: 90px;
+    opacity: 1;
+    pointer-events: auto;
+    transform: none;
+    overflow: visible;
+  }
+}
+
+.mini-expand-btn {
+  margin-left: 2px;
+  flex: none;
 }
 
 .mini-resize-grip {
@@ -2036,7 +2118,7 @@ input:focus-visible {
 
 /* 展開下拉區塊時，寬度握把回到右側整條，收合時才貼著膠囊右緣 */
 .mini-root.is-expanded .mini-resize-grip {
-  top: 44px;
+  top: 38px;
   right: 0;
   bottom: 12px;
   left: auto;
@@ -2089,11 +2171,16 @@ input:focus-visible {
 }
 
 .mini-btn {
-  width: 22px;
-  height: 22px;
+  width: 20px;
+  height: 20px;
   border-color: transparent;
   background: transparent;
   color: var(--muted-strong);
+}
+
+.mini-btn svg {
+  width: 12px;
+  height: 12px;
 }
 
 .mini-btn:hover:not(:disabled) {
@@ -2131,6 +2218,18 @@ input:focus-visible {
   border-bottom: 1px solid var(--border-soft);
 }
 
+.mini-opacity {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.mini-panel-controls .mini-controls-more {
+  margin-left: auto;
+}
+
 /* 迷你下方區塊：指令面板與終端機各自獨立，終端機佔整個右側 */
 .mini-content {
   flex: 1 1 auto;
@@ -2148,7 +2247,8 @@ input:focus-visible {
 }
 
 .mini-body .mini-panel {
-  flex: 1 1 auto;
+  flex: 0 0 calc(var(--mini-base-width, 100%) - 16px);
+  width: calc(var(--mini-base-width, 100%) - 16px);
   min-width: 0;
 }
 
@@ -2164,15 +2264,6 @@ input:focus-visible {
 .mini-opacity-slider {
   flex: 1;
   width: auto;
-}
-
-.mini-opacity-value {
-  flex: none;
-  min-width: 30px;
-  color: var(--muted);
-  font-size: calc(10px * var(--font-scale));
-  font-variant-numeric: tabular-nums;
-  text-align: right;
 }
 
 .mini-controls-more {
