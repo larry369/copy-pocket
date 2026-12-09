@@ -1682,9 +1682,10 @@ export default function App() {
     setMiniCategoryOpen(false);
     showToast(t.miniModeOn);
     const height = miniPanelPinned ? miniHeight : MINI_COLLAPSED_SIZE.height;
-    const width =
-      miniWidth +
-      (outputPanelOpen ? terminalWidthRef.current + MINI_TERMINAL_GAP : 0);
+    const width = miniPanelPinned
+      ? miniWidth +
+        (outputPanelOpen ? terminalWidthRef.current + MINI_TERMINAL_GAP : 0)
+      : MINI_COLLAPSED_SIZE.width;
     await setWindowSize(width, height);
   };
 
@@ -1714,7 +1715,9 @@ export default function App() {
   useEffect(() => {
     if (!miniMode) return;
     const height = miniPanelOpen ? miniHeight : MINI_COLLAPSED_SIZE.height;
-    const width = miniWidth + (outputPanelOpen ? terminalWidth + MINI_TERMINAL_GAP : 0);
+    const width = miniPanelOpen
+      ? miniWidth + (outputPanelOpen ? terminalWidth + MINI_TERMINAL_GAP : 0)
+      : MINI_COLLAPSED_SIZE.width;
     void setWindowSize(width, height);
   }, [miniMode, miniPanelOpen, miniWidth, miniHeight, outputPanelOpen, terminalWidth]);
 
@@ -2674,9 +2677,11 @@ export default function App() {
       if (!isTauri()) return;
       const height = miniPanelOpen ? miniHeight : MINI_COLLAPSED_SIZE.height;
       // 左側寬度固定，終端機開啟時只往右加寬終端機所需寬度
-      const width = open
-        ? miniWidth + terminalWidthRef.current + MINI_TERMINAL_GAP
-        : miniWidth;
+      const width = miniPanelOpen
+        ? open
+          ? miniWidth + terminalWidthRef.current + MINI_TERMINAL_GAP
+          : miniWidth
+        : MINI_COLLAPSED_SIZE.width;
       await setWindowSize(width, height);
       return;
     }
@@ -3284,7 +3289,6 @@ export default function App() {
     return (
       <div
         className={`mini-root${miniPanelOpen ? " is-expanded" : ""}`}
-        onMouseEnter={() => setMiniHover(true)}
         onMouseLeave={() => {
           if (miniResizingRef.current || miniPanelPinned) return;
           setMiniHover(false);
@@ -3300,7 +3304,12 @@ export default function App() {
             } as React.CSSProperties
           }
         >
-          <div className={`mini-capsule${miniPanelOpen ? "" : " is-collapsed"}`} data-tauri-drag-region onPointerDown={startWindowDrag}>
+          <div
+            className={`mini-capsule${miniPanelOpen ? "" : " is-collapsed"}`}
+            data-tauri-drag-region
+            onPointerDown={startWindowDrag}
+            onMouseEnter={() => setMiniHover(true)}
+          >
             <span className="mini-drag" data-tauri-drag-region title={t.moveWindow} />
             {!miniPanelOpen ? (
               <button
