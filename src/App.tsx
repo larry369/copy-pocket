@@ -71,6 +71,11 @@ type CommandEvent =
 
 type CmdForm = { mode: "add" } | { mode: "edit"; item: CommandItem };
 
+type MiniContextMenu =
+  | { x: number; y: number; kind: "command"; item: CommandItem }
+  | { x: number; y: number; kind: "group"; group: GroupItem }
+  | null;
+
 const OUTPUT_LIMIT = 16_000;
 
 function normalizeShell(value: unknown): Shell | undefined {
@@ -1135,7 +1140,6 @@ export default function App() {
   const [miniPanelPinned, setMiniPanelPinned] = useState(loadMiniPanelPinned);
   const [miniControlsMenuOpen, setMiniControlsMenuOpen] = useState(false);
   const miniControlsRef = useRef<HTMLDivElement | null>(null);
-  const miniPanelOpen = miniHover || miniCategoryOpen || miniPanelPinned;
   const t = I18N[lang];
   const [showGroupAdd, setShowGroupAdd] = useState(false);
   const [groupNameInput, setGroupNameInput] = useState("");
@@ -1147,6 +1151,15 @@ export default function App() {
   const [renameInput, setRenameInput] = useState("");
   const [ungroupedCollapsed, setUngroupedCollapsed] = useState(false);
   const [cmdForm, setCmdForm] = useState<CmdForm | null>(null);
+  const [miniContextMenu, setMiniContextMenu] = useState<MiniContextMenu>(null);
+  // 迷你模式開編輯表單 / 右鍵選單時，保持面板展開（不因滑鼠移出而收合）
+  const miniPanelOpen =
+    miniHover ||
+    miniCategoryOpen ||
+    miniPanelPinned ||
+    cmdForm !== null ||
+    editingGroupId !== null ||
+    miniContextMenu !== null;
   const [titleInput, setTitleInput] = useState("");
   const [noteInput, setNoteInput] = useState("");
   const [commandInput, setCommandInput] = useState("");
@@ -1590,6 +1603,24 @@ export default function App() {
     window.addEventListener("pointerdown", onPointerDown);
     return () => window.removeEventListener("pointerdown", onPointerDown);
   }, [groupMenuId]);
+
+  useEffect(() => {
+    if (!miniContextMenu) return;
+    const close = () => setMiniContextMenu(null);
+    const onPointerDown = (e: PointerEvent) => {
+      if (!(e.target instanceof Element) || !e.target.closest(".mini-context-menu")) {
+        close();
+      }
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("blur", close);
+    window.addEventListener("resize", close);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("blur", close);
+      window.removeEventListener("resize", close);
+    };
+  }, [miniContextMenu]);
 
   const showToast = (message: string) => {
     setToast(message);
@@ -3247,6 +3278,187 @@ export default function App() {
     </section>
   );
 
+  const renderCmdForm = () => {
+    if (!cmdForm) return null;
+    return (
+      <form onSubmit={handleSaveCmd} className="panel">
+        <div className="panel-head">
+          <div className="panel-title">
+            {cmdForm.mode === "add" ? t.addCommand : t.editCommand}
+          </div>
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={closeForms}
+            title={t.cancel}
+            aria-label={t.cancel}
+          >
+            <CloseIcon />
+          </button>
+        </div>
+        <input
+          ref={titleRef}
+          type="text"
+          className="field"
+          placeholder={t.commandTitlePlaceholder}
+          value={titleInput}
+          maxLength={40}
+          onChange={(e) => setTitleInput(e.target.value)}
+          aria-label={t.commandTitle}
+        />
+        <textarea
+          className="field field--textarea"
+          placeholder={t.commandNotePlaceholder}
+          value={noteInput}
+          onChange={(e) => setNoteInput(e.target.value)}
+          aria-label={t.commandNote}
+          rows={4}
+        />
+        <input
+          type="text"
+          className="field field--mono"
+          placeholder={t.commandContentPlaceholder}
+          value={commandInput}
+          onChange={(e) => setCommandInput(e.target.value)}
+          aria-label={t.commandContent}
+        />
+        <select
+          className="field"
+          value={groupSelect}
+          onChange={(e) => setGroupSelect(e.target.value)}
+          aria-label={t.groupOf}
+        >
+          <option value={UNGROUPED_KEY}>{t.ungrouped}</option>
+          {groupsForActive.map((group) => (
+            <option key={group.id} value={group.id}>
+              {group.name}
+            </option>
+          ))}
+        </select>
+        <label className="form-label">{t.runMode}</label>
+        <div className="run-mode-choices" role="radiogroup" aria-label={t.runMode}>
+          {(["inherit", "custom", "copy-only"] as RunMode[]).map((mode) => (
+            <label
+              key={mode}
+              className={`run-mode-choice${runModeInput === mode ? " is-active" : ""}`}
+            >
+              <input
+                type="radio"
+                name="run-mode"
+                checked={runModeInput === mode}
+                onChange={() => setRunModeInput(mode)}
+              />
+              {mode === "inherit"
+                ? t.runModeInherit
+                : mode === "custom"
+                  ? t.runModeCustom
+                  : t.runModeCopyOnly}
+            </label>
+          ))}
+        </div>
+        {runModeInput === "inherit" && (
+          <div className="field-hint">
+            {(() => {
+              const group = groups.find((g) => g.id === groupSelect);
+              const config = resolveEffectiveConfig(
+                { ...(cmdForm.mode === "edit" ? cmdForm.item : ({} as CommandItem)), runMode: "inherit", groupId: groupSelect },
+                group,
+              );
+              return config.shell
+                ? fmt(t.inheritSummary, {
+                    cwd: config.cwd || "-",
+                    shell: shellLabel(config.shell, t),
+                  })
+                : t.noShellConfigured;
+            })()}
+          </div>
+        )}
+        {runModeInput === "custom" && (
+          <>
+            <label className="form-label">{t.defaultShell}</label>
+            <ShellCheckboxes
+              value={customShell}
+              onChange={setCustomShell}
+              label={t.defaultShell}
+              powershellLabel={t.powershell}
+              cmdLabel={t.cmd}
+            />
+            <label className="form-label">{t.customCwd}</label>
+            <FolderField
+              value={customCwdInput}
+              onChange={setCustomCwdInput}
+              label={t.customCwd}
+              chooseLabel={t.chooseFolder}
+              hint={t.folderInputHint}
+            />
+          </>
+        )}
+        <div className="form-actions">
+          <button type="submit" className="btn btn--primary">
+            {t.save}
+          </button>
+        </div>
+      </form>
+    );
+  };
+
+  const renderGroupEditForm = () => {
+    if (!editingGroupId) return null;
+    return (
+      <form
+        className="panel"
+        onSubmit={(e) => {
+          e.preventDefault();
+          saveGroupEdit();
+        }}
+      >
+        <div className="panel-head">
+          <div className="panel-title">{t.editGroup}</div>
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={() => setEditingGroupId(null)}
+            title={t.cancel}
+            aria-label={t.cancel}
+          >
+            <CloseIcon />
+          </button>
+        </div>
+        <label className="form-label">{t.groupName}</label>
+        <input
+          autoFocus
+          type="text"
+          className="field"
+          placeholder={t.groupName}
+          value={renameInput}
+          onChange={(e) => setRenameInput(e.target.value)}
+          aria-label={t.groupName}
+        />
+        <label className="form-label">{t.defaultCwd}</label>
+        <FolderField
+          value={groupDefaultCwdInput}
+          onChange={setGroupDefaultCwdInput}
+          label={t.defaultCwd}
+          chooseLabel={t.chooseFolder}
+          hint={t.folderInputHint}
+        />
+        <label className="form-label">{t.defaultShell}</label>
+        <ShellCheckboxes
+          value={groupDefaultShell}
+          onChange={setGroupDefaultShell}
+          label={t.defaultShell}
+          powershellLabel={t.powershell}
+          cmdLabel={t.cmd}
+        />
+        <div className="form-actions">
+          <button type="submit" className="btn btn--primary">
+            {t.save}
+          </button>
+        </div>
+      </form>
+    );
+  };
+
   if (miniMode) {
     const miniItems = items.filter((item) => item.category === activeTab);
     const miniUngroupedItems = miniItems.filter((item) => !item.groupId);
@@ -3266,6 +3478,11 @@ export default function App() {
               cmdTitlesVisible ? "" : " hide-mini-title"
             }`}
             onClick={() => void handleCopy(item)}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setMiniContextMenu({ x: e.clientX, y: e.clientY, kind: "command", item });
+            }}
             aria-label={isCopied ? t.copied : item.title || item.command}
           >
             {item.title && <span className="mini-row-title">{item.title}</span>}
@@ -3547,6 +3764,11 @@ export default function App() {
                           type="button"
                           className="mini-group-label"
                           onClick={() => toggleGroupCollapse(group.id)}
+                          onContextMenu={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setMiniContextMenu({ x: e.clientX, y: e.clientY, kind: "group", group });
+                          }}
                           title={group.name}
                         >
                           <span className="mini-group-caret" aria-hidden="true">
@@ -3580,6 +3802,35 @@ export default function App() {
             />
           )}
         </div>
+        {renderCmdForm()}
+        {renderGroupEditForm()}
+        {miniContextMenu && (
+          <div
+            className="mini-context-menu"
+            role="menu"
+            style={{
+              left: Math.max(4, Math.min(miniContextMenu.x, window.innerWidth - 140)),
+              top: Math.max(4, Math.min(miniContextMenu.y, window.innerHeight - 44)),
+            }}
+          >
+            <button
+              type="button"
+              role="menuitem"
+              className="cmd-more-item"
+              onClick={(e) => {
+                e.stopPropagation();
+                const menu = miniContextMenu;
+                setMiniContextMenu(null);
+                if (menu.kind === "command") openEditCmdForm(menu.item);
+                else startEditGroup(menu.group);
+              }}
+              title={miniContextMenu.kind === "command" ? t.editCommand : t.editGroup}
+            >
+              <EditIcon />
+              <span>{miniContextMenu.kind === "command" ? t.editCommand : t.editGroup}</span>
+            </button>
+          </div>
+        )}
       </div>
     );
   }
@@ -4169,180 +4420,9 @@ export default function App() {
         </div>
       )}
 
-      {cmdForm && (
-        <form onSubmit={handleSaveCmd} className="panel">
-          <div className="panel-head">
-            <div className="panel-title">
-              {cmdForm.mode === "add" ? t.addCommand : t.editCommand}
-            </div>
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={closeForms}
-              title={t.cancel}
-              aria-label={t.cancel}
-            >
-              <CloseIcon />
-            </button>
-          </div>
-          <input
-            ref={titleRef}
-            type="text"
-            className="field"
-            placeholder={t.commandTitlePlaceholder}
-            value={titleInput}
-            maxLength={40}
-            onChange={(e) => setTitleInput(e.target.value)}
-            aria-label={t.commandTitle}
-          />
-          <textarea
-            className="field field--textarea"
-            placeholder={t.commandNotePlaceholder}
-            value={noteInput}
-            onChange={(e) => setNoteInput(e.target.value)}
-            aria-label={t.commandNote}
-            rows={4}
-          />
-          <input
-            type="text"
-            className="field field--mono"
-            placeholder={t.commandContentPlaceholder}
-            value={commandInput}
-            onChange={(e) => setCommandInput(e.target.value)}
-            aria-label={t.commandContent}
-          />
-          <select
-            className="field"
-            value={groupSelect}
-            onChange={(e) => setGroupSelect(e.target.value)}
-            aria-label={t.groupOf}
-          >
-            <option value={UNGROUPED_KEY}>{t.ungrouped}</option>
-            {groupsForActive.map((group) => (
-              <option key={group.id} value={group.id}>
-                {group.name}
-              </option>
-            ))}
-          </select>
-          <label className="form-label">{t.runMode}</label>
-          <div className="run-mode-choices" role="radiogroup" aria-label={t.runMode}>
-            {(["inherit", "custom", "copy-only"] as RunMode[]).map((mode) => (
-              <label
-                key={mode}
-                className={`run-mode-choice${runModeInput === mode ? " is-active" : ""}`}
-              >
-                <input
-                  type="radio"
-                  name="run-mode"
-                  checked={runModeInput === mode}
-                  onChange={() => setRunModeInput(mode)}
-                />
-                {mode === "inherit"
-                  ? t.runModeInherit
-                  : mode === "custom"
-                    ? t.runModeCustom
-                    : t.runModeCopyOnly}
-              </label>
-            ))}
-          </div>
-          {runModeInput === "inherit" && (
-            <div className="field-hint">
-              {(() => {
-                const group = groups.find((g) => g.id === groupSelect);
-                const config = resolveEffectiveConfig(
-                  { ...(cmdForm.mode === "edit" ? cmdForm.item : ({} as CommandItem)), runMode: "inherit", groupId: groupSelect },
-                  group,
-                );
-                return config.shell
-                  ? fmt(t.inheritSummary, {
-                      cwd: config.cwd || "-",
-                      shell: shellLabel(config.shell, t),
-                    })
-                  : t.noShellConfigured;
-              })()}
-            </div>
-          )}
-          {runModeInput === "custom" && (
-            <>
-              <label className="form-label">{t.defaultShell}</label>
-              <ShellCheckboxes
-                value={customShell}
-                onChange={setCustomShell}
-                label={t.defaultShell}
-                powershellLabel={t.powershell}
-                cmdLabel={t.cmd}
-              />
-              <label className="form-label">{t.customCwd}</label>
-              <FolderField
-                value={customCwdInput}
-                onChange={setCustomCwdInput}
-                label={t.customCwd}
-                chooseLabel={t.chooseFolder}
-                hint={t.folderInputHint}
-              />
-            </>
-          )}
-          <div className="form-actions">
-            <button type="submit" className="btn btn--primary">
-              {t.save}
-            </button>
-          </div>
-        </form>
-      )}
+      {renderCmdForm()}
 
-      {editingGroupId && (
-        <form
-          className="panel"
-          onSubmit={(e) => {
-            e.preventDefault();
-            saveGroupEdit();
-          }}
-        >
-          <div className="panel-head">
-            <div className="panel-title">{t.editGroup}</div>
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={() => setEditingGroupId(null)}
-              title={t.cancel}
-              aria-label={t.cancel}
-            >
-              <CloseIcon />
-            </button>
-          </div>
-          <label className="form-label">{t.groupName}</label>
-          <input
-            autoFocus
-            type="text"
-            className="field"
-            placeholder={t.groupName}
-            value={renameInput}
-            onChange={(e) => setRenameInput(e.target.value)}
-            aria-label={t.groupName}
-          />
-          <label className="form-label">{t.defaultCwd}</label>
-          <FolderField
-            value={groupDefaultCwdInput}
-            onChange={setGroupDefaultCwdInput}
-            label={t.defaultCwd}
-            chooseLabel={t.chooseFolder}
-            hint={t.folderInputHint}
-          />
-          <label className="form-label">{t.defaultShell}</label>
-          <ShellCheckboxes
-            value={groupDefaultShell}
-            onChange={setGroupDefaultShell}
-            label={t.defaultShell}
-            powershellLabel={t.powershell}
-            cmdLabel={t.cmd}
-          />
-          <div className="form-actions">
-            <button type="submit" className="btn btn--primary">
-              {t.save}
-            </button>
-          </div>
-        </form>
-      )}
+      {renderGroupEditForm()}
 
       <main className="list" ref={listRef}>
         {activeCategoryItems.length === 0 &&
