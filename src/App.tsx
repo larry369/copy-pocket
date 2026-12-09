@@ -160,6 +160,9 @@ const TERMINAL_MAX_WIDTH = 900;
 const STORAGE_TERMINAL_WIDTH_KEY = "command_pocket_terminal_width_v1";
 const MINI_COLLAPSED_SIZE = { width: 44, height: 38 };
 const MINI_EXPANDED_SIZE = { width: MINI_MIN_WIDTH, height: 420 };
+// 指令啟動後先轉圈顯示「執行中」，超過此時間仍在跑就改顯示停止鍵（■），
+// 避免長駐服務（npm run dev、hugo server 等）被誤認為一直還沒跑完。
+const RUNNING_SPIN_MS = 2000;
 
 const DEFAULT_COMMANDS: CommandItem[] = [
   {
@@ -1226,7 +1229,8 @@ export default function App() {
   const hasRunningCommand = Object.values(runResults).some((result) => result.status === "running");
   useEffect(() => {
     if (!hasRunningCommand) return;
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 500);
     return () => window.clearInterval(timer);
   }, [hasRunningCommand]);
 
@@ -2978,11 +2982,16 @@ export default function App() {
     if (!config.shell) return null;
     const result = runResults[item.id];
     const status = result?.status ?? "idle";
+    const runningElapsedMs =
+      status === "running" && result?.startedAt
+        ? Math.max(0, now - result.startedAt)
+        : 0;
+    // 啟動初期先轉圈表示正在執行；持續太久（長駐服務）就改由停止鍵表示。
+    const showRunningSpinner = status === "running" && runningElapsedMs < RUNNING_SPIN_MS;
 
     return (
       <div className="run-controls">
-        {/* 執行中 + 查看輸出 移到綠色 ▶ 左邊 */}
-        {status === "running" && (
+        {showRunningSpinner && (
           <button
             type="button"
             className="run-badge run-badge--running"
@@ -3024,19 +3033,6 @@ export default function App() {
             title={t.error}
           >
             !
-          </button>
-        )}
-        {status === "stopped" && (
-          <button
-            type="button"
-            className="run-badge run-badge--stopped"
-            onClick={(e) => {
-              e.stopPropagation();
-              openOutputPanel(item.id);
-            }}
-            title={t.stopped}
-          >
-            ■
           </button>
         )}
         {status === "running" ? (

@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read};
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::ipc::Channel;
@@ -44,6 +45,11 @@ type EventSender = Arc<Mutex<Channel<CommandEvent>>>;
 const OUTPUT_LIMIT: usize = 16_000;
 const OUTPUT_BUFFER_BYTES: usize = OUTPUT_LIMIT * 4;
 const OUTPUT_COMPACT_AT: usize = OUTPUT_BUFFER_BYTES * 2;
+
+// 直行程式結束後，最多再等這麼久讓輸出讀取執行緒收尾。
+// 有些指令（例如 `code .`）會把 stdout/stderr 管線交給已脫離的孫行程，
+// 導致管線一直不關閉；若無上限地等待 join 會讓 UI 永遠停在「執行中」。
+const READER_DRAIN_TIMEOUT: Duration = Duration::from_millis(400);
 
 #[derive(Default)]
 struct StreamTails {
@@ -107,7 +113,9 @@ fn spawn_stream_reader(
     command_id: String,
     events: EventSender,
     tails: Arc<Mutex<StreamTails>>,
-) -> std::thread::JoinHandle<()> {
+    remaining: Arc<AtomicUsize>,
+    finished: Arc<AtomicBool>,
+) {
     std::thread::spawn(move || {
         let mut reader = BufReader::new(pipe);
         let mut line = Vec::new();
@@ -119,6 +127,10 @@ fn spawn_stream_reader(
             match reader.read_until(b'\n', &mut line) {
                 Ok(0) => break,
                 Ok(_) => {
+                    // 行程已判定結束（管線被脫離的孫行程佔住），不再送出遲到的輸出。
+                    if finished.load(Ordering::Relaxed) {
+                        break;
+                    }
                     let text = String::from_utf8_lossy(&line).into_owned();
                     if let Ok(mut tails) = tails.lock() {
                         let target = if stream == "stdout" {
@@ -138,8 +150,11 @@ fn spawn_stream_reader(
             }
         }
 
-        flush_output(&events, &run_id, &command_id, stream, &mut pending);
-    })
+        if !finished.load(Ordering::Relaxed) {
+            flush_output(&events, &run_id, &command_id, stream, &mut pending);
+        }
+        remaining.fetch_sub(1, Ordering::Relaxed);
+    });
 }
 
 fn configure_command(command: &mut Command) {
@@ -272,7 +287,11 @@ pub fn execute_command(
     );
 
     let tails = Arc::new(Mutex::new(StreamTails::default()));
-    let stdout_thread = stdout_pipe.map(|pipe| {
+    let reader_count =
+        usize::from(stdout_pipe.is_some()) + usize::from(stderr_pipe.is_some());
+    let remaining_readers = Arc::new(AtomicUsize::new(reader_count));
+    let readers_finished = Arc::new(AtomicBool::new(false));
+    if let Some(pipe) = stdout_pipe {
         spawn_stream_reader(
             pipe,
             "stdout",
@@ -280,9 +299,11 @@ pub fn execute_command(
             command_id.clone(),
             events.clone(),
             tails.clone(),
-        )
-    });
-    let stderr_thread = stderr_pipe.map(|pipe| {
+            remaining_readers.clone(),
+            readers_finished.clone(),
+        );
+    }
+    if let Some(pipe) = stderr_pipe {
         spawn_stream_reader(
             pipe,
             "stderr",
@@ -290,14 +311,18 @@ pub fn execute_command(
             command_id.clone(),
             events.clone(),
             tails.clone(),
-        )
-    });
+            remaining_readers.clone(),
+            readers_finished.clone(),
+        );
+    }
 
     let children = registry.children.clone();
     let stopped_commands = registry.stopped.clone();
     let wait_command_id = command_id.clone();
     let wait_events = events.clone();
     let wait_tails = tails;
+    let wait_readers = remaining_readers;
+    let wait_finished = readers_finished;
     std::thread::spawn(move || {
         let final_status: Option<ExitStatus> = loop {
             let status = {
@@ -316,12 +341,13 @@ pub fn execute_command(
             std::thread::sleep(Duration::from_millis(40));
         };
 
-        if let Some(handle) = stdout_thread {
-            let _ = handle.join();
+        // 等輸出讀取執行緒把既有內容讀完，但不無限期等待：
+        // 若管線被脫離的孫行程（例如 `code .`）佔住，時間到就直接收尾。
+        let deadline = Instant::now() + READER_DRAIN_TIMEOUT;
+        while wait_readers.load(Ordering::Relaxed) > 0 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
         }
-        if let Some(handle) = stderr_thread {
-            let _ = handle.join();
-        }
+        wait_finished.store(true, Ordering::Relaxed);
 
         if let Ok(mut children) = children.lock() {
             if children.get(&wait_command_id).map(|child| child.id()) == Some(pid) {
