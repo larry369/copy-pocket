@@ -2340,8 +2340,44 @@ input:focus-visible {
   position: absolute;
   top: 4px;
   right: 4px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
   opacity: 1;
   pointer-events: auto;
+}
+
+/* 每列 hover 時才滑出「查看輸出」鍵，效果同主畫面卡片的功能列 */
+.mini-row-actions .mini-row-output-btn {
+  box-sizing: border-box;
+  width: 0;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(4px);
+  transition: width 0.16s ease, opacity 0.16s ease, transform 0.16s ease;
+}
+
+.mini-row-wrap:hover .mini-row-actions .mini-row-output-btn,
+.mini-row-wrap:focus-within .mini-row-actions .mini-row-output-btn {
+  width: 24px;
+  min-width: 24px;
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateX(0);
+}
+
+@media (hover: none) {
+  .mini-row-actions .mini-row-output-btn {
+    width: 24px;
+    min-width: 24px;
+    opacity: 1;
+    pointer-events: auto;
+    transform: none;
+  }
 }
 
 .mini-row {

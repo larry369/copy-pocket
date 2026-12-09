@@ -2768,10 +2768,10 @@ export default function App() {
   };
 
   const openOutputPanel = async (id: string) => {
+    setOutputPanelItemId(id);
     if (!outputPanelOpen) {
       await setTerminalOpen(true);
     }
-    setOutputPanelItemId(id);
   };
 
   const closeOutputPanel = async () => {
@@ -3278,7 +3278,21 @@ export default function App() {
               )}
             </span>
           </button>
-          <div className="mini-row-actions">{renderRunControls(item)}</div>
+          <div className="mini-row-actions">
+            <button
+              type="button"
+              className="icon-btn mini-row-output-btn"
+              onClick={(e) => {
+                e.stopPropagation();
+                void openOutputPanel(item.id);
+              }}
+              title={t.viewOutput}
+              aria-label={t.viewOutput}
+            >
+              <OutputIcon />
+            </button>
+            {renderRunControls(item)}
+          </div>
         </div>
       );
     };
